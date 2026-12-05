@@ -8,7 +8,7 @@ PERMISSIONS=['READ_SMS','SEND_SMS','RECEIVE_SMS','RECEIVE_MMS','RECEIVE_WAP_PUSH
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--suite',choices=['sms','mms','previews','widgets'],default='sms');parser.add_argument('--serial',default='emulator-5554');parser.add_argument('--shared',action='store_true');args=parser.parse_args()
+    parser.add_argument('--suite',choices=['sms','mms','previews','widgets','access','cache','cache_reboot','notifications'],default='sms');parser.add_argument('--serial',default='emulator-5554');parser.add_argument('--shared',action='store_true');args=parser.parse_args()
     if not args.serial.startswith('emulator-'):parser.error('Only a local Android emulator is supported; physical-device sends are prohibited by this test.')
     adb=str(ROOT/'.toolchain/android-sdk/platform-tools/adb');prefix=[adb,'-s',args.serial]
     def run(*command,binary=False):
@@ -31,7 +31,19 @@ def main():
         assert run('shell','cmd','role','get-role-holders','--user','0','android.app.role.SMS').strip()=='dev.sense.messages','Role not assigned'
         run('shell','pm','grant','dev.sense.messages','android.permission.POST_NOTIFICATIONS')
         run('shell','am','instrument','-w','-e','cleanup-only','true','dev.sense.messages.test/dev.sense.messages.MessagesInstrumentation')
-        if args.suite in ('mms','previews','widgets'):
+        if args.suite=='cache_reboot':
+            seeded=run('shell','am','instrument','-w','-e','suite','cache-seed','dev.sense.messages.test/dev.sense.messages.MessagesInstrumentation')
+            print(seeded,flush=True)
+            if 'INSTRUMENTATION_CODE: -1' not in seeded or 'INSTRUMENTATION_RESULT: error=' in seeded:raise RuntimeError('Cache reboot seed failed')
+            run('reboot');run('wait-for-disconnect');run('wait-for-device')
+            for _ in range(90):
+                try:
+                    if run('shell','getprop','sys.boot_completed').strip()=='1':break
+                except RuntimeError:pass
+                time.sleep(1)
+            else:raise RuntimeError('Emulator did not finish rebooting')
+            result=run('shell','am','instrument','-w','-e','suite','cache-verify','dev.sense.messages.test/dev.sense.messages.MessagesInstrumentation')
+        elif args.suite in ('mms','previews','widgets','access','cache','notifications'):
             result=run('shell','am','instrument','-w','-e','suite',args.suite,'dev.sense.messages.test/dev.sense.messages.MessagesInstrumentation')
         else:
             process=subprocess.Popen(prefix+['shell','am','instrument','-w','-e','incoming',incoming,'dev.sense.messages.test/dev.sense.messages.MessagesInstrumentation'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)

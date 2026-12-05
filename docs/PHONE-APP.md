@@ -106,3 +106,45 @@ see [Groups layout evidence](GROUPS-LAYOUT.md).
 
 The People tab now follows the HTC browse header, Add action, inset search
 and framed list styling; see [People layout evidence](PEOPLE-LAYOUT.md).
+
+## Phone-tab recents and empty-number Call
+
+The supplied ROM's `HtcDialer.apk` does put a list above/behind its keypad.
+`res/layout/dialer.xml` contains `com.htc.widget.HtcListView` (`android:id/list`)
+with an accumulator/keypad aligned to the bottom. The recovered DEX uses
+`DialerSearchListAdapter` and call-log search objects; `DialerService` sorts the
+call-log section by date descending using its `callLogComparatorByDate`.
+It is a smart-search list, not simply an empty decorative area.
+
+In `Dialer.placeCall()`, the default-hint path reaches `placeLastDial()`.
+`DialerSearchListAdapter.getLastDialIntent()` / `getLastDialNumber()` read list
+position zero when it belongs to section zero. `placeLastDial()` invokes
+`callDirectly()` or `placeCall(number)`; it is not limited to outgoing numbers
+and does not merely fill the number for a second press. Feature/carrier branches
+can choose a contact card or the first selected result instead.
+
+Evidence is retained under
+`references/3.33.401.153/phone-app/carousel-audit/HtcDialer/com/android/htcdialer/`:
+`Dialer.smali`, `Dialer$DialerSearchListAdapter.smali`, `DialerService.smali` and
+`DialerService$1.smali`; the original layout dump is
+`references/3.33.401.153/phone-app/HtcDialer-dialer.txt`.
+
+The modern Phone tab now shows a compact, dark recent-calls list above the
+keypad. It uses the same asynchronous, observed, read-only call-log reader as
+Call History, with all call types independent of that tab's selected filter.
+Selecting a row fills the number; hiding the keypad expands the list. This is
+an adaptation of the stock recents area, not the full HTC T9/contact-search engine.
+
+Pressing Call with no digits reads the latest system call by date and ID, fills
+its number and follows the normal Call route (Telecom when default, system dialer
+otherwise). Incoming and missed calls are eligible too. It does not skip a
+private/unavailable latest record to call an older number; blocked numbers,
+legacy hidden-number sentinels and SIP addresses are not reused. Read access is
+required. A changed number, tab, activity lifecycle or focus prevents a delayed
+lookup from launching an unintended call. No local “last number” preference is
+used, and no call records are modified by production code.
+
+The `recents` Phone instrumentation suite checks the actual recent-call list,
+latest incoming recall through an intercepted ACTION_DIAL, hidden-number refusal
+and typing during a blocked lookup. It creates/deletes only named emulator
+fixtures and refuses to run while Sense Phone is default, so no calls are placed.

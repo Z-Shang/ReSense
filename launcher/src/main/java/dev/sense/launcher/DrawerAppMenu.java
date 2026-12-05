@@ -19,7 +19,7 @@ final class DrawerAppMenu {
     private float downX,downY;
     DrawerAppMenu(MainActivity activity){this.activity=activity;}
     void bind(View icon,AppCatalog.Entry app,Runnable drag,Runnable add){
-        icon.setTag(app.component());
+        icon.setTag(app.work()?app.key():app.component());
         icon.setOnLongClickListener(v->{show(icon,app,add);return true;});
         icon.setOnTouchListener((v,event)->{
             switch(event.getActionMasked()){
@@ -45,8 +45,11 @@ final class DrawerAppMenu {
         Rect visible=new Rect();if(!icon.getGlobalVisibleRect(visible))return;
         LinearLayout content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(4),dp(5),dp(4),dp(5));
-        action(content,"App info",()->activity.open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",app.component().getPackageName(),null))));
-        if(canUninstall(app.component().getPackageName()))action(content,"Uninstall",()->activity.open(new Intent(Intent.ACTION_DELETE,Uri.fromParts("package",app.component().getPackageName(),null))));
+        action(content,"App info",()->{
+            if(!app.work())activity.open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",app.component().getPackageName(),null)));
+            else try{activity.getSystemService(android.content.pm.LauncherApps.class).startAppDetailsActivity(app.component(),app.user(),null,null);}catch(SecurityException|android.content.ActivityNotFoundException error){Toast.makeText(activity,"Work app unavailable",Toast.LENGTH_SHORT).show();}
+        });
+        if(canUninstall(app))action(content,"Uninstall",()->activity.open(new Intent(Intent.ACTION_DELETE,Uri.fromParts("package",app.component().getPackageName(),null)).putExtra(Intent.EXTRA_USER,app.user())));
         action(content,"Add to Home screen",add);
         Rect frame=new Rect();icon.getWindowVisibleDisplayFrame(frame);
         int width=Math.min(dp(232),Math.max(dp(120),frame.width()-dp(8)));
@@ -72,7 +75,7 @@ final class DrawerAppMenu {
         window.setOnDismissListener(()->{if(popup==window)clear();});
         watch=()->{
             if(anchor==icon){int[] now=new int[2];icon.getLocationOnScreen(now);
-                if(!icon.isAttachedToWindow()||!icon.isShown()||!app.component().equals(icon.getTag())||now[0]!=location[0]||now[1]!=location[1])dismiss();}
+                if(!icon.isAttachedToWindow()||!icon.isShown()||!(app.work()?app.key():app.component()).equals(icon.getTag())||now[0]!=location[0]||now[1]!=location[1])dismiss();}
             return true;
         };
         observer=icon.getViewTreeObserver();observer.addOnPreDrawListener(watch);
@@ -86,9 +89,9 @@ final class DrawerAppMenu {
         background.addState(new int[]{android.R.attr.state_focused},activity.getDrawable(dev.sense.framework.R.drawable.sense_list_selector_background_pressed));row.setBackground(background);
         row.setOnClickListener(v->{dismiss();action.run();});content.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
     }
-    private boolean canUninstall(String packageName){
-        try{var info=activity.getPackageManager().getApplicationInfo(packageName,0);return (info.flags&ApplicationInfo.FLAG_SYSTEM)==0||(info.flags&ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0;}
-        catch(android.content.pm.PackageManager.NameNotFoundException ignored){return false;}
+    private boolean canUninstall(AppCatalog.Entry app){
+        try{var info=activity.getSystemService(android.content.pm.LauncherApps.class).getApplicationInfo(app.component().getPackageName(),0,app.user());return (info.flags&ApplicationInfo.FLAG_SYSTEM)==0||(info.flags&ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0;}
+        catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException ignored){return false;}
     }
     boolean isShowing(){return popup!=null&&popup.isShowing();}
     boolean dismiss(){if(popup==null)return false;popup.dismiss();return true;}

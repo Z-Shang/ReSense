@@ -23,8 +23,10 @@ final class MessagesWidgetInstrumentation {
         Bundle result=new Bundle();Context context=test.getTargetContext();MessagesActivity activity=null;
         android.net.Uri fixture=null;android.net.Uri mmsFixture=null;AppWidgetHost[] host={null};java.util.List<Integer> ids=new ArrayList<>();
         boolean bindAllowed=false;
+        var settings=context.getSharedPreferences("settings",0);boolean hadLimit=settings.contains("widget_card_count");int originalLimit=settings.getInt("widget_card_count",10);
         try{
             check(MessageStore.isDefault(context),"Widget test requires temporary SMS role");
+            MessagesWidgetProvider.setCardLimit(context,10);
             fixture=MessageStore.incoming(context,"5550182042","HTC widget test message",System.currentTimeMillis(),1);
             check(fixture!=null,"Could not create test SMS");
             dev.sense.messages.mms.pdu.RetrieveConf mms=new dev.sense.messages.mms.pdu.RetrieveConf();
@@ -55,6 +57,7 @@ final class MessagesWidgetInstrumentation {
                     boolean[] visible={false};test.runOnMainSync(()->visible[0]=find(view[0],"HTC widget test message")!=null);ready=visible[0];if(!ready)SystemClock.sleep(80);
                 }
                 check(ready,"Widget collection did not render "+style);
+                test.runOnMainSync(()->{View strip=view[0].findViewById(R.id.widget_footer_shadow);check(strip!=null&&strip.getVisibility()==(style.equals("card")?View.GONE:View.VISIBLE),"Wrong footer artwork for "+style);});
                 test.runOnMainSync(()->check(find(view[0],"HTC widget MMS message")!=null,"MMS row missing "+style));
                 if(i==0){
                     ContentValues edited=new ContentValues();edited.put("body","HTC widget changed message");check(context.getContentResolver().update(fixture,edited,null,null)==1,"Test SMS edit was not written");
@@ -68,17 +71,41 @@ final class MessagesWidgetInstrumentation {
                     edited.put("body","HTC widget test message");context.getContentResolver().update(fixture,edited,null,null);
                 }
                 test.runOnMainSync(()->{View compose=view[0].findViewById(R.id.widget_compose);check(compose!=null&&compose.getWidth()>0,"Compose control missing "+style);});
+                if(style.equals("card")){
+                    int[] originalWidth={0};
+                    for(int poll=0;poll<80;poll++){boolean[] laid={false};test.runOnMainSync(()->laid[0]=cardView(view[0])!=null);if(laid[0])break;SystemClock.sleep(50);}
+                    test.runOnMainSync(()->{View card=cardView(view[0]);checkCardAspect(card);originalWidth[0]=card.getWidth();});
+                    Bundle resized=new Bundle();resized.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,240);resized.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,240);resized.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,320);resized.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,320);
+                    test.runOnMainSync(()->{var params=view[0].getLayoutParams();params.width=Math.round(240*context.getResources().getDisplayMetrics().density);params.height=Math.round(320*context.getResources().getDisplayMetrics().density);view[0].setLayoutParams(params);});
+                    manager.updateAppWidgetOptions(id,resized);
+                    boolean resizedCard=false;
+                    for(int poll=0;poll<100&&!resizedCard;poll++){
+                        boolean[] smaller={false};test.runOnMainSync(()->{View card=cardView(view[0]);smaller[0]=card!=null&&card.getWidth()>0&&card.getWidth()<originalWidth[0];if(smaller[0])checkCardAspect(card);});
+                        resizedCard=smaller[0];if(!resizedCard)SystemClock.sleep(80);
+                    }
+                    check(resizedCard,"Card did not adapt its background after widget resize");
+                    for(int limit:new int[]{1,2}){
+                        MessagesWidgetProvider.setCardLimit(context,limit);boolean updated=false;
+                        for(int poll=0;poll<100&&!updated;poll++){
+                            boolean[] matches={false};test.runOnMainSync(()->{View stack=view[0].findViewById(R.id.widget_list);matches[0]=stack instanceof StackView cards&&cards.getCount()==limit;});updated=matches[0];if(!updated)SystemClock.sleep(70);
+                        }
+                        check(updated,"Existing Cards widget did not adopt count "+limit);
+                    }
+
+                }
                 try(var out=context.openFileOutput("messages-widget-"+style+".png",0)){Bitmap screen=test.getUiAutomation().takeScreenshot();screen.compress(Bitmap.CompressFormat.PNG,100,out);screen.recycle();}
                 manager.updateAppWidget(id,MessagesWidgetProvider.render(context,id,style,java.util.List.of(),"Open Messages to enable SMS access"));
                 test.waitForIdleSync();
                 boolean empty=false;
                 for(int poll=0;poll<60&&!empty;poll++){boolean[] visible={false};test.runOnMainSync(()->{View text=find(view[0],"Open Messages to enable SMS access");visible[0]=text!=null&&text.isShown();});empty=visible[0];if(!empty)SystemClock.sleep(50);}
                 check(empty,"Permission/empty state missing "+style);
+                if(style.equals("card"))test.runOnMainSync(()->checkCardAspect(view[0].findViewById(R.id.widget_empty)));
                 host[0].deleteAppWidgetId(id);ids.remove(Integer.valueOf(id));
             }
-            result.putString("result","PASS: all three stock widget previews discoverable; real widget-host binding, live SMS/MMS rows, provider change refresh, compose controls and empty/permission states; no carrier send");
+            result.putString("result","PASS: all three stock widget previews discoverable; real widget-host binding, live SMS/MMS rows, provider change refresh, live card-limit changes, compose controls and empty/permission states; no carrier send");
         }catch(Throwable failure){result.putString("error",android.util.Log.getStackTraceString(failure));}
         finally{
+            if(hadLimit)settings.edit().putInt("widget_card_count",originalLimit).apply();else settings.edit().remove("widget_card_count").apply();MessagesWidgetProvider.refresh(context);
             if(host[0]!=null){for(int id:ids)host[0].deleteAppWidgetId(id);test.runOnMainSync(host[0]::stopListening);}
             if(bindAllowed)test.getUiAutomation().dropShellPermissionIdentity();
             if(activity!=null){MessagesActivity closing=activity;test.runOnMainSync(closing::finish);}
@@ -86,5 +113,14 @@ final class MessagesWidgetInstrumentation {
             if(mmsFixture!=null)context.getContentResolver().delete(mmsFixture,null,null);
         }
         test.finish(result.containsKey("error")?Activity.RESULT_CANCELED:Activity.RESULT_OK,result);
+    }
+    private View cardView(View root){
+        if(root.getId()==R.id.widget_row&&root.isShown()&&root.getWidth()>0&&root.getHeight()>0)return root;
+        if(root instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){View card=cardView(group.getChildAt(i));if(card!=null)return card;}
+        return null;
+    }
+    private void checkCardAspect(View card){
+        check(card!=null&&card.getWidth()>0&&card.getHeight()>0,"Card background has no bounds");
+        check(Math.abs(card.getHeight()-card.getWidth()*491f/494f)<=2,"Card background was stretched: "+card.getWidth()+"x"+card.getHeight());
     }
 }

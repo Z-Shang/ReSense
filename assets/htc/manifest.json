@@ -6,6 +6,11 @@
   },
   "files": [
     {
+      "path": "launcher/res/drawable-hdpi/sense_drawer_slide_bar.png",
+      "size": 187,
+      "sha256": "0e2cad82a31ef7bcf30bdb2b12ecd7b562ac0c55fa3633018a1fe1513716583a"
+    },
+    {
       "path": "launcher/res/drawable-hdpi/sense_search_floater.png",
       "size": 2886,
       "sha256": "47570d9b5ac36c6455b29d9dd419f158fb11067ba3cabfd2102a8e8db837a490"
@@ -1194,6 +1199,11 @@
       "path": "launcher/res/raw/sense_dock_motion.json",
       "size": 4662,
       "sha256": "3eeb11363563bb8081b186a306cb8003cb845a6d5fe17f1b2b044ca2d004fd9a"
+    },
+    {
+      "path": "launcher/res/raw/sense_drawer_bar_provenance.json",
+      "size": 162,
+      "sha256": "0b61cad078aa29190088e408be197f14e1a4748fd01f05a6104a81699fcce049"
     },
     {
       "path": "launcher/res/raw/sense_leap.json",
@@ -5564,6 +5574,11 @@
       "path": "messages/res/raw/messages_provenance.json",
       "size": 27353,
       "sha256": "f6d6a3f0c1b4669b97bbac326930d5524ffaf3415f9ed4056816dfca23eee5c8"
+    },
+    {
+      "path": "messages/res/raw/msg_widget_layout.json",
+      "size": 607181,
+      "sha256": "cd2e8f64c40bcbf8afd9f5104fa655b5833e1f80850839f40421315bc4b5bb5b"
     },
     {
       "path": "messages/res/raw/msg_widget_messages_card_listitem.m10",

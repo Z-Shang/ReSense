@@ -11,10 +11,14 @@ import java.util.Map;
 final class AppRecency {
     private AppRecency() {}
     static void record(Context context,ComponentName component) {
+        record(context,component.flattenToString());
+    }
+    static void record(Context context,AppCatalog.Entry app){record(context,app.key());}
+    private static void record(Context context,String key){
         var prefs=context.getSharedPreferences("app_recency",0);
         long previous=prefs.getLong("_clock",0);
         long next=Math.max(System.currentTimeMillis(),previous==Long.MAX_VALUE?previous:previous+1);
-        prefs.edit().putLong(component.flattenToString(),next).putLong("_clock",next).apply();
+        prefs.edit().putLong(key,next).putLong("_clock",next).apply();
     }
     static List<AppCatalog.Entry> ordered(Context context,List<AppCatalog.Entry> catalog) {
         Map<String,?> recent=context.getSharedPreferences("app_recency",0).getAll();
@@ -27,6 +31,6 @@ final class AppRecency {
         return result;
     }
     private static long value(Map<String,?> values,AppCatalog.Entry app) {
-        Object value=values.get(app.component().flattenToString());return value instanceof Number n?n.longValue():0;
+        Object value=values.get(app.key());return value instanceof Number n?n.longValue():0;
     }
 }

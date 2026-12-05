@@ -21,11 +21,23 @@ from extract_weather_assets import extract as extract_weather
 from prepare_weather_widgets import prepare as prepare_weather_widgets
 
 
+def extract_drawer_bar(rom, output):
+    target=Path(output)/'drawable-hdpi'
+    target.mkdir(parents=True,exist_ok=True)
+    with zipfile.ZipFile(rom) as source, zipfile.ZipFile(io.BytesIO(source.read('system/framework/com.htc.resources.apk'))) as apk:
+        data=apk.read('res/drawable-hdpi/common_slide_bar.9.png')
+    # Preserve the compiled nine-patch chunk, just like the shared HTC selectors.
+    (target/'sense_drawer_slide_bar.png').write_bytes(data)
+    raw=Path(output)/'raw';raw.mkdir(parents=True,exist_ok=True)
+    (raw/'sense_drawer_bar_provenance.json').write_text(json.dumps({'source':'com.htc.resources.apk!/res/drawable-hdpi/common_slide_bar.9.png','sha256':hashlib.sha256(data).hexdigest()},indent=2)+'\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    extract_drawer_bar(args.rom,args.output)
     for stale in args.output.glob("drawable-hdpi/sense_settings_*.png"): stale.unlink()
     (args.output/"raw/sense_settings_provenance.json").unlink(missing_ok=True)
     decoded = args.output.parent / 'decoded'

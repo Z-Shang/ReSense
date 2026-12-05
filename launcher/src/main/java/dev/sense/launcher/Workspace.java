@@ -41,7 +41,7 @@ final class Workspace extends FrameLayout {
     private android.animation.ValueAnimator pageAnimator;
     private float transitionProgress = 1f;
     private int transitionDirection;
-    private final android.graphics.Camera pageCamera = new android.graphics.Camera();
+    private final RosiePageMotion pageMotion = new RosiePageMotion();
     private final android.graphics.Matrix pageMatrix = new android.graphics.Matrix();
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private int edgeDirection;
@@ -86,7 +86,7 @@ final class Workspace extends FrameLayout {
                 if(page==0)page=1;
                 JSONObject item;
                 if(e.getLocalState() instanceof JSONObject old) item=old;
-                else {item=new JSONObject();put(item,"type","app");put(item,"component",e.getClipData().getItemAt(0).getText().toString());}
+                else {item=new JSONObject();put(item,"type","app");var clip=e.getClipData().getItemAt(0);Intent payload=clip.getIntent();if(payload!=null){put(item,"component",payload.getStringExtra("component"));put(item,"userSerial",payload.getLongExtra("userSerial",LauncherProfiles.currentSerial(activity)));put(item,"label",payload.getStringExtra("label"));}else put(item,"component",clip.getText().toString());}
                 updateDropTarget(e.getX(),e.getY());
                 int x=dropColumn, y=dropRow;
                 if(free(page,x,y,item.optInt("w",1),item.optInt("h",1),item)){
@@ -110,6 +110,7 @@ final class Workspace extends FrameLayout {
         }return true;
     }
     void addSearch(){JSONObject item=new JSONObject();put(item,"type","search");put(item,"w",Math.min(columns,4));put(item,"h",1);place(item);save();render();}
+    void addShortcut(AppCatalog.Entry app){JSONObject item=new JSONObject();put(item,"type","app");put(item,"component",app.component().flattenToString());put(item,"userSerial",app.serial());put(item,"label",app.label());put(item,"w",1);put(item,"h",1);place(item);save();render();}
     void addShortcut(ComponentName component){JSONObject item=new JSONObject();put(item,"type","app");put(item,"component",component.flattenToString());put(item,"w",1);put(item,"h",1);place(item);save();render();}
     void addWeather(String requestedStyle){String style=SenseWeatherView.validStyle(requestedStyle);JSONObject item=new JSONObject();put(item,"type","weather");put(item,"weatherStyle",style);put(item,"w",Math.min(columns,Integer.parseInt(style.substring(0,1))));put(item,"h",Math.min(rows,Integer.parseInt(style.substring(2,3))));place(item);save();render();}
     void addMusic(){addMusic(2);}
@@ -173,9 +174,23 @@ final class Workspace extends FrameLayout {
                     LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(-1,-2);
                     labelParams.topMargin=dp(4);
                     icon.addView(label,labelParams);
-                    try{label.setText(activity.getPackageManager().getActivityInfo(component,0).loadLabel(activity.getPackageManager()));image.setImageDrawable(activity.getPackageManager().getActivityIcon(component));}catch(Exception e){label.setText("Unavailable");}
-                    icon.setContentDescription(label.getText());
-                    icon.setOnClickListener(v->activity.open(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));return icon;
+                    bindShortcut(icon,j,component);return icon;
+    }
+    private void bindShortcut(LinearLayout icon,JSONObject item,ComponentName component){
+        long serial=item.optLong("userSerial",LauncherProfiles.currentSerial(activity));
+        var entry=AppCatalog.get(activity).find(component,serial);var user=LauncherProfiles.user(activity,serial);
+        ImageView image=(ImageView)icon.getChildAt(0);TextView label=(TextView)icon.getChildAt(1);
+        String title=entry==null?item.optString("label",user==null?"Profile unavailable":"Unavailable"):entry.label();
+        var drawable=entry==null?activity.getPackageManager().getDefaultActivityIcon():entry.drawable(activity);
+        if(entry==null&&user!=null)drawable=activity.getPackageManager().getUserBadgedIcon(drawable,user);
+        image.setImageDrawable(drawable);label.setText(title);
+        icon.setAlpha(user==null||entry==null||LauncherProfiles.paused(activity,user)?.45f:1f);
+        icon.setContentDescription(title+(user!=null&&!user.equals(android.os.Process.myUserHandle())?", Work":""));
+        icon.setOnClickListener(v->activity.launchApp(component,serial));
+    }
+    void refreshProfileShortcuts(){
+        if(dragging||pageGesture||pageAnimator!=null)return;
+        for(int i=0;i<getChildCount();i++)if(getChildAt(i) instanceof LinearLayout icon&&icon.getTag() instanceof JSONObject item&&"app".equals(item.optString("type"))){ComponentName component=ComponentName.unflattenFromString(item.optString("component"));if(component!=null)bindShortcut(icon,item,component);}
     }
     /** Snapshot in workspace coordinates; never allocate or rebind widget host IDs. */
     android.graphics.Bitmap pagePreview(int target,int maxWidth,int maxHeight){
@@ -316,9 +331,7 @@ final class Workspace extends FrameLayout {
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
         for(int i=0;i<getChildCount();i++){View v=getChildAt(i);if(v.getTag() instanceof JSONObject j){int x=j.optInt("x")*getWidth()/columns,y=j.optInt("y")*getHeight()/rows,w=j.optInt("w",1)*getWidth()/columns,h=j.optInt("h",1)*getHeight()/rows;v.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));v.layout(x,y,x+w,y+h);}else{int h=v instanceof SenseClockView?Math.min(dp(230),getHeight()):getHeight();v.measure(MeasureSpec.makeMeasureSpec(getWidth(),MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));v.layout(0,0,getWidth(),h);}}
     }
-    /** Adapted carousel: the ROM's Page_template_* quaternion tracks span -30 to +30 degrees.
-     * Duration/easing and perspective are modern choices; this does not emulate Fusion's scene graph.
-     */
+    /** Touch-driven ring motion adapted from Rosie_page_slide_main.m10. */
     void refreshDiscover() {
         if(page!=0)return;
         if(activity.discover()!=null && activity.discover().isReady()){page=1;render();activity.discover().open();}
@@ -404,26 +417,24 @@ final class Workspace extends FrameLayout {
         if(getWidth()==0 || getHeight()==0){page=target;render();return;}
         preparePageSwipe(target);settlePageSwipe(true);
     }
-    private void transformPage(android.graphics.Canvas canvas,float x,float yaw) {
-        pageCamera.save();
-        pageCamera.setLocation(0,0,-8*getResources().getDisplayMetrics().density);
-        pageCamera.rotateY(yaw);
-        pageCamera.getMatrix(pageMatrix);
-        pageCamera.restore();
-        pageMatrix.preTranslate(-getWidth()/2f,-getHeight()/2f);
-        pageMatrix.postTranslate(getWidth()/2f+x,getHeight()/2f);
-        canvas.concat(pageMatrix);
+    private void drawTransitionPage(android.graphics.Canvas canvas,boolean incoming){
+        int saved=canvas.save();
+        if(pageSwipeFrom>0&&page>0){
+            pageMotion.matrix(pageMatrix,getWidth(),getHeight(),transitionDirection,transitionProgress,incoming);
+            canvas.concat(pageMatrix);
+        }else{
+            // Google minus-one remains a flat overlay/slide, outside Rosie's ring.
+            canvas.translate(transitionDirection*getWidth()*(incoming?1-transitionProgress:-transitionProgress),0);
+        }
+        if(incoming)super.dispatchDraw(canvas);else canvas.drawPicture(outgoingPage);
+        canvas.restoreToCount(saved);
     }
     @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
         if(outgoingPage==null){super.dispatchDraw(canvas);drawPlacementGrid(canvas);return;}
-        int saved=canvas.save();
-        transformPage(canvas,-transitionDirection*getWidth()*transitionProgress,-transitionDirection*30f*transitionProgress);
-        canvas.drawPicture(outgoingPage);
-        canvas.restoreToCount(saved);
-        saved=canvas.save();
-        transformPage(canvas,transitionDirection*getWidth()*(1-transitionProgress),transitionDirection*30f*(1-transitionProgress));
-        super.dispatchDraw(canvas);
-        canvas.restoreToCount(saved);
+        // Paint the more distant slot first; the nearer page owns overlaps.
+        boolean incomingFarther=transitionProgress<.5f;
+        drawTransitionPage(canvas,incomingFarther);
+        drawTransitionPage(canvas,!incomingFarther);
         drawPlacementGrid(canvas);
     }
     private void updateDropTarget(float x, float y) {

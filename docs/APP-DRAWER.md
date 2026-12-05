@@ -127,3 +127,16 @@ Native suite `drawer_actions` exercises both layouts, held touch and drag
 handoff, correct package intents, popup dismissal, home placement and the real
 system uninstall confirmation, which the test cancels. Home/drawer/recency
 preferences are backed up and restored.
+
+The bottom bar uses two fixed-width, icon-only buttons at the left for Frequent
+and All apps. When a Work profile exists, a single icon toggle at the right
+switches Personal/Work; the person/briefcase icon indicates the current profile.
+Tooltips, accessibility labels and selection feedback remain available. The
+profile selector no longer occupies a separate row above the app list. The Work
+pause/resume action remains available while viewing Work apps.
+
+The compact footer reuses the ROM's `common_slide_bar` compiled nine-patch
+and `common_subnav_selector_tab` pressed/selected highlight. Icons are centered
+independently of label layout. Both header and footer are explicitly 48 dp high;
+the footer drawable's intrinsic height and header inset updates no longer enlarge
+them. Status and navigation safe areas remain outside these controls.

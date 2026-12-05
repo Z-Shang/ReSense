@@ -22,6 +22,10 @@ import java.util.ArrayList;
 /** Native Pyramid keypad and user-approved default Phone setup. */
 public final class PhoneActivity extends Activity {
     private TextView number;
+    private Button callButton;
+    private final java.util.concurrent.ExecutorService callWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean recalling;
+    private int digitRevision;
     private LinearLayout root, body;
     private ImageButton options;
     private dev.sense.framework.SenseScreenHost screenHost;
@@ -84,7 +88,11 @@ public final class PhoneActivity extends Activity {
         body.setBackgroundColor(Color.BLACK);
         LinearLayout keypadBody=new LinearLayout(this);keypadBody.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);scroll.addView(keypadBody,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        keypadBody.addView(new Space(this),new LinearLayout.LayoutParams(-1,0,1));
+        CallHistoryView recents=new CallHistoryView(this,()->requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG},2),this::setDigits,true);
+        recents.setContentDescription("Recent calls");recents.setPadding(0,dp(48),0,0);
+        // The list has its own scrolling; the remaining lower section is the keypad.
+        body.addView(recents,0,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout.LayoutParams scrollParams=(LinearLayout.LayoutParams)scroll.getLayoutParams();scrollParams.height=-2;scrollParams.weight=0;scroll.setLayoutParams(scrollParams);
         scroll.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->options.setVisibility(tab.equals("Keypad")&&b-t>dp(56+256+48)?View.VISIBLE:View.GONE));
         FrameLayout display = new FrameLayout(this);display.setBackgroundResource(R.drawable.dial_phone_accumulator_bg);display.setPadding(0,0,0,0);
         LinearLayout input=new LinearLayout(this);input.setOrientation(LinearLayout.VERTICAL);input.setGravity(Gravity.CENTER);
@@ -124,13 +132,13 @@ public final class PhoneActivity extends Activity {
         actions.setPadding(dp(4), dp(4), dp(4), dp(4));
         ImageButton toggle=iconButton(R.drawable.dial_phone_icon_keypad_rest,"Hide keypad");toggle.setOnClickListener(v->{keypadVisible=!keypadVisible;pad.setVisibility(keypadVisible?View.VISIBLE:View.GONE);toggle.setContentDescription(keypadVisible?"Hide keypad":"Show keypad");});toggle.setContentDescription(keypadVisible?"Hide keypad":"Show keypad");
         LinearLayout.LayoutParams toggleParams=new LinearLayout.LayoutParams(dp(52),dp(56));toggleParams.setMarginEnd(dp(6));actions.addView(toggle,toggleParams);
-        Button call=new Button(this);call.setText("Call");call.setTextSize(26);call.setShadowLayer(1,0,1,Color.BLACK);call.setTextColor(Color.WHITE);call.setAllCaps(false);
+        Button call=new Button(this);callButton=call;call.setText("Call");call.setTextSize(26);call.setShadowLayer(1,0,1,Color.BLACK);call.setTextColor(Color.WHITE);call.setAllCaps(false);
         StateListDrawable background=new StateListDrawable();background.addState(new int[]{android.R.attr.state_pressed},getDrawable(R.drawable.dial_phone_btn_call_pressed));background.addState(new int[]{},getDrawable(R.drawable.dial_phone_btn_call_rest));call.setBackground(background);
         call.setOnClickListener(v->handoff());actions.addView(call,new LinearLayout.LayoutParams(0,dp(56),1));
         ImageButton voice=iconButton(R.drawable.dial_phone_icon_voice_rest,"Voice dial");voice.setOnClickListener(v->{try{startActivityForResult(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"Say a phone number"),11);}catch(android.content.ActivityNotFoundException error){Toast.makeText(this,"No voice input app available",Toast.LENGTH_SHORT).show();}});
         LinearLayout.LayoutParams voiceParams=new LinearLayout.LayoutParams(dp(52),dp(56));voiceParams.setMarginStart(dp(6));actions.addView(voice,voiceParams);body.addView(actions);
     }
-    private void setDigits(String value) { digits=value; if(number!=null){number.setText(value);number.setTextSize(value.isEmpty()?18:28);} }
+    private void setDigits(String value) { digitRevision++;digits=value; if(number!=null){number.setText(value);number.setTextSize(value.isEmpty()?18:28);} }
     private ImageButton iconButton(int resource,String description){ImageButton button=new ImageButton(this);button.setImageResource(resource);button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);button.setPadding(dp(8),dp(8),dp(8),dp(8));button.setBackground(controlBackground(R.drawable.dial_phone_btn_backspace_rest,R.drawable.dial_phone_btn_backspace_selected,R.drawable.dial_phone_btn_backspace_pressed));button.setContentDescription(description);button.setTooltipText(description);return button;}
     private void showOptions(View anchor){
         updateSetup();PopupMenu popup=new PopupMenu(this,anchor,Gravity.END);
@@ -156,7 +164,7 @@ public final class PhoneActivity extends Activity {
         if(!permissions.isEmpty()){getPreferences(0).edit().putBoolean("notificationsRequested",true).apply();requestPermissions(permissions.toArray(new String[0]),4);}
     }}}
     private void handoff(){
-        if(digits.isBlank())return;
+        if(digits.isBlank()){recallLatestCall();return;}
         if(!defaultPhone()){systemDialer(digits);return;}
         if(checkSelfPermission(android.Manifest.permission.CALL_PHONE)!=PackageManager.PERMISSION_GRANTED){
             if(getPreferences(0).getBoolean("callPermissionRequested",false)&&!shouldShowRequestPermissionRationale(android.Manifest.permission.CALL_PHONE)){
@@ -165,6 +173,27 @@ public final class PhoneActivity extends Activity {
             pendingNumber=digits;getPreferences(0).edit().putBoolean("callPermissionRequested",true).apply();requestPermissions(new String[]{android.Manifest.permission.CALL_PHONE},3);return;
         }
         place(digits);
+    }
+    private void recallLatestCall(){
+        if(recalling)return;
+        if(checkSelfPermission(Manifest.permission.READ_CALL_LOG)!=PackageManager.PERMISSION_GRANTED){
+            Toast.makeText(this,"Allow call log access to reuse the latest call",Toast.LENGTH_LONG).show();
+            requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG},2);return;
+        }
+        int token=generation,revision=digitRevision;recalling=true;if(callButton!=null)callButton.setEnabled(false);
+        callWorker.execute(()->{
+            String latest="",problem="";
+            try{latest=RecentCalls.latestNumber(this);if(latest.isEmpty())problem="No recent callable number available";}
+            catch(SecurityException e){problem="Allow Call logs in app permissions to reuse the latest call";}
+            catch(RuntimeException e){problem="Could not read recent calls. Try again.";}
+            String value=latest,error=problem;
+            runOnUiThread(()->{
+                recalling=false;if(callButton!=null)callButton.setEnabled(true);
+                if(isFinishing()||isDestroyed()||generation!=token||digitRevision!=revision||!digits.isBlank()||!hasWindowFocus())return;
+                if(!error.isEmpty()){Toast.makeText(this,error,Toast.LENGTH_LONG).show();return;}
+                setDigits(value);handoff();
+            });
+        });
     }
     private void place(String number){
         if(!defaultPhone()){systemDialer(number);return;}
@@ -200,7 +229,7 @@ public final class PhoneActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==1 || request==2)render();if(request==3){String number=pendingNumber;pendingNumber=null;if(number!=null&&checkSelfPermission(android.Manifest.permission.CALL_PHONE)==PackageManager.PERMISSION_GRANTED)place(number);}updateSetup();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("digits",digits);out.putString("tab",tab);out.putString("pendingNumber",pendingNumber);out.putBoolean("keypadVisible",keypadVisible);out.putLong("groupId",groupId);out.putString("groupTitle",groupTitle);}
-    @Override protected void onResume(){super.onResume();visible=true;updateSetup();if(body!=null && (tab.equals("Contacts") || tab.equals("Groups") || tab.equals("Call History")))render();}
+    @Override protected void onResume(){super.onResume();visible=true;updateSetup();if(body!=null)render();}
     @Override protected void onPause(){visible=false;super.onPause();}
-    @Override protected void onDestroy(){generation++;super.onDestroy();}
+    @Override protected void onDestroy(){generation++;callWorker.shutdownNow();super.onDestroy();}
 }

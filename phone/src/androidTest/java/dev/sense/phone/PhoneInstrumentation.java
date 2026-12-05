@@ -64,8 +64,10 @@ public final class PhoneInstrumentation extends ContactsInstrumentation {
         Uri uri=getTargetContext().getContentResolver().insert(Calls.CONTENT_URI,values);if(uri==null)throw new AssertionError("Fixture insert failed");fixtures.add(uri);
     }
     private boolean contactsSuite,defaultSuite;
-    @Override public void onCreate(Bundle args){contactsSuite=args!=null && "contacts".equals(args.getString("suite"));defaultSuite=args!=null&&"default".equals(args.getString("suite"));super.onCreate(args);}
+    private boolean recentsSuite;
+    @Override public void onCreate(Bundle args){recentsSuite=args!=null&&"recents".equals(args.getString("suite"));contactsSuite=args!=null && "contacts".equals(args.getString("suite"));defaultSuite=args!=null&&"default".equals(args.getString("suite"));super.onCreate(args);}
     @Override public void onStart(){
+        if(recentsSuite){new RecentCallsInstrumentation(this).run();return;}
         if(defaultSuite){new DefaultDialerInstrumentation(this).run();return;}
         if(contactsSuite){super.onStart();return;}
         Bundle result=new Bundle();boolean originallyGranted=getTargetContext().checkSelfPermission(Manifest.permission.READ_CALL_LOG)==PackageManager.PERMISSION_GRANTED;

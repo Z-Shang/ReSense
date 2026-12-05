@@ -13,6 +13,9 @@ SMS/MMS store through Sense Messages' SMS permission. If access is missing,
 tapping the widget opens Messages to enable access. The footer opens the inbox
 or a new-message composer, and tapping a conversation opens its thread.
 
+For exact stock geometry, typography and timeline evidence, see the
+[stock layout recovery](MESSAGES-WIDGET-LAYOUT.md).
+
 The six Mode10 documents, original picker previews and decoded shared textures
 are in `assets/htc/messages/res/`. Source identifiers, scene nodes and hashes are
 recorded in `raw/msg_widget_provenance.json`. Mode10 texture rows are flipped
@@ -40,3 +43,9 @@ python3 tools/test_messages_emulator.py --shared --suite widgets
 The suite binds temporary widget instances, inserts SMS/MMS fixtures, checks live
 updates and empty states, removes its test widgets/messages, and restores the
 prior SMS role and permissions. It never sends a message to a carrier.
+
+In Messages, open **Message options → Widget card count** to choose 1–50
+conversation cards (default 10). Save refreshes existing Cards widgets immediately;
+the app-wide choice persists across restarts/reboots. This limits the total
+swipeable deck; Android's visible stack layers and the unread inbox badge are
+independent. List and Summary widget limits remain unchanged.

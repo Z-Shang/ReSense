@@ -52,7 +52,7 @@ final class MmsTransport {
             ContentValues values=new ContentValues();values.put("thread_id",Telephony.Threads.getOrCreateThreadId(c,number));values.put("date",System.currentTimeMillis()/1000);values.put("msg_box",1);values.put("read",0);values.put("seen",0);values.put("m_type",130);values.put("ct_l",location);values.put("tr_id",token);values.put("sub_id",subscription);
             Uri row=c.getContentResolver().insert(Telephony.Mms.CONTENT_URI,values);if(row==null)throw new IOException("Cannot save MMS notification");MmsStore.addAddress(c,ContentUris.parseId(row),number,137);
             var job=new MmsTransfers.Job(token,true,row.toString(),number,location,subscription,4,System.currentTimeMillis());try{db.add(job);}catch(RuntimeException duplicate){c.getContentResolver().delete(row,null,null);throw duplicate;}
-            MessageNotifications.show(c,"thread:"+Telephony.Threads.getOrCreateThreadId(c,number),"New MMS",number+" · Tap the message to download",new Intent(c,MessagesActivity.class).putExtra("thread",Telephony.Threads.getOrCreateThreadId(c,number)).putExtra("address",number));
+            MessageNotifications.show(c,"thread:"+Telephony.Threads.getOrCreateThreadId(c,number),"New MMS",number+" · Tap the message to download",new Intent(c,MessagesActivity.class).putExtra("thread",Telephony.Threads.getOrCreateThreadId(c,number)).putExtra("address",number).putExtra("subscription",subscription));
             try{protocol(c,new NotifyRespInd(PduHeaders.CURRENT_MMS_VERSION,notification.getTransactionId(),PduHeaders.STATUS_DEFERRED),subscription,location,transport);}catch(Exception ignored){/* Media remains available for manual download. */}
         }
     }

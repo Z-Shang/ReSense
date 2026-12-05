@@ -26,6 +26,8 @@ public final class WidgetPickerActivity extends Activity {
     private Filmstrip filmstrip;
     private View previous,next;
     private boolean destroyed;
+    private int profileGeneration;
+    private final android.content.BroadcastReceiver profileChanges=new android.content.BroadcastReceiver(){@Override public void onReceive(android.content.Context context,Intent intent){loadFamilies();}};
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -36,15 +38,27 @@ public final class WidgetPickerActivity extends Activity {
         host.setOnApplyWindowInsetsListener((v,insets)->{var bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         getWindow().setDecorFitsSystemWindows(false);
         showCatalogue(false);
-        loader.execute(()->{
-            List<WidgetPicker.Family> result;
-            try{result=WidgetPicker.providerFamilies(this,WidgetPicker.families(this,AppWidgetManager.getInstance(this).getInstalledProviders()));}
-            catch(RuntimeException failure){result=WidgetPicker.providerFamilies(this,WidgetPicker.families(this,List.of()));}
-            final var loaded=result;
-            runOnUiThread(()->{if(destroyed)return;families=loaded;populate();if(restoreKey!=null){for(var candidate:families)if(candidate.key().equals(restoreKey)){family=candidate;showStyles(false);break;}restoreKey=null;}});
-        });
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
     }
+    private void loadFamilies(){
+        int ticket=++profileGeneration;String selected=family==null?restoreKey:family.key();
+        loader.execute(()->{
+            List<WidgetPicker.Family> result;
+            try{result=WidgetPicker.providerFamilies(this,WidgetPicker.families(this,LauncherProfiles.widgets(this)));}
+            catch(RuntimeException failure){result=WidgetPicker.providerFamilies(this,WidgetPicker.families(this,List.of()));}
+            final var loaded=result;
+            runOnUiThread(()->{if(destroyed||ticket!=profileGeneration)return;families=loaded;
+                if(selected!=null){WidgetPicker.Family found=null;for(var candidate:families)if(candidate.key().equals(selected)){found=candidate;break;}family=found;if(found!=null)showStyles(false);else showCatalogue(false);restoreKey=null;}
+                else populate();
+            });
+        });
+    }
+    @Override protected void onStart(){
+        super.onStart();android.content.IntentFilter filter=new android.content.IntentFilter();
+        for(String action:new String[]{Intent.ACTION_MANAGED_PROFILE_ADDED,Intent.ACTION_MANAGED_PROFILE_REMOVED,Intent.ACTION_MANAGED_PROFILE_AVAILABLE,Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE,Intent.ACTION_MANAGED_PROFILE_UNLOCKED})filter.addAction(action);
+        registerReceiver(profileChanges,filter,RECEIVER_EXPORTED);loadFamilies();
+    }
+    @Override protected void onStop(){profileGeneration++;unregisterReceiver(profileChanges);super.onStop();}
     private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
     private LinearLayout screen(String title){
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(Color.BLACK);

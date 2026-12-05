@@ -19,10 +19,13 @@ final class DrawerWorkspaceInstrumentation {
     private int openingFrames;
     private String openingFailure;
     private View sourceClock,incomingIcon;
-    DrawerWorkspaceInstrumentation(Instrumentation test){this.test=test;}
+    private final boolean pagesOnly;
+    DrawerWorkspaceInstrumentation(Instrumentation test){this(test,false);}
+    DrawerWorkspaceInstrumentation(Instrumentation test,boolean pagesOnly){this.test=test;this.pagesOnly=pagesOnly;}
     void run(){
         Bundle report=new Bundle();
         try{
+            RosieCarouselChecks.run();
             activity=(MainActivity)test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             main(()->{
                 original=find(activity.getWindow().getDecorView(),Workspace.class);parent=(ViewGroup)original.getParent();index=parent.indexOfChild(original);
@@ -59,11 +62,17 @@ final class DrawerWorkspaceInstrumentation {
                 android.graphics.Bitmap preview=android.graphics.Bitmap.createBitmap(240,400,android.graphics.Bitmap.Config.ARGB_8888);
                 android.graphics.Canvas canvas=new android.graphics.Canvas(preview);canvas.scale(240f/workspace.getWidth(),400f/workspace.getHeight());workspace.draw(canvas);
                 int visible=0;for(int y=0;y<400;y+=8)for(int x=0;x<240;x+=8)if(android.graphics.Color.alpha(preview.getPixel(x,y))>20)visible++;
+                try(var image=activity.openFileOutput("rosie-ring-midpoint.png",0)){preview.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image);}catch(java.io.IOException error){throw new RuntimeException(error);}
                 preview.recycle();if(visible<4)throw new AssertionError("Recorded transition was blank");
                 swipe(MotionEvent.ACTION_UP,.35f,.6f);
             });
             await(()->workspace.prefs.getInt("currentPage",-1)==2,"Committed page swipe");
             main(()->{if(workspace.getChildAt(0)!=incomingIcon)throw new AssertionError("Commit rebuilt the incoming page");});
+            if(pagesOnly){
+                main(()->{restore();workspace.prefs.edit().clear().commit();});
+                report.putString("result","PASS: recovered ring projection, identity endpoints, finite forward/reverse perspective, depth scaling, touch-following pages, nonblank recorded drawing, cancel/interrupted rollback, persisted commit and widget reuse");
+                test.finish(Activity.RESULT_OK,report);return;
+            }
             await(()->AppCatalog.get(activity).loaded(),"Warm app cache");
             main(()->{
                 var source=AppCatalog.get(activity).entries();
@@ -267,7 +276,7 @@ final class DrawerWorkspaceInstrumentation {
             });
             await(()->!overview[0].isShowing(),"Stock edit header exit");
             await(()->find(activity.getWindow().getDecorView(),BentDockLayout.class).getVisibility()==View.VISIBLE,"Dock restoration after overview");
-            report.putString("result","Touch-following pages, recorded drawing, widget reuse, interrupted settle, cancel rollback, saved commit, asynchronous warm-cache opening without drawer replacement, app data and populated view reuse across reopening, alphabet index, bottom tabs, interactive drawer pull, predictive Back commit/cancel Back key closing, recovered dock hide/show and edit-header entry/exit passed");
+            report.putString("result","Recovered ring projection, identity endpoints, mirrored orbit and depth scaling; touch-following pages, recorded drawing, widget reuse, interrupted settle, cancel rollback, saved commit, asynchronous warm-cache opening without drawer replacement, app data and populated view reuse across reopening, alphabet index, bottom tabs, interactive drawer pull, predictive Back commit/cancel Back key closing, recovered dock hide/show and edit-header entry/exit passed");
             test.finish(Activity.RESULT_OK,report);
         }catch(Throwable error){main(()->{restore();if(workspace!=null)workspace.prefs.edit().clear().commit();});report.putString("error",android.util.Log.getStackTraceString(error));test.finish(Activity.RESULT_CANCELED,report);}
     }

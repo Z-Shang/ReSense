@@ -23,10 +23,18 @@ import java.util.*;
 public final class MessagesActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private SenseScreenHost screenHost;private int navigationAnimation;
-    private LinearLayout root,content;private ListView list;private TextView info,counter,titleView,subtitleView;private LinearLayout recipientBar;private EditText recipient,body,search;private ImageButton send,attachment;
+    private LinearLayout root,content;private ListView list;private TextView info,counter,titleView,subtitleView,emptyView;private LinearLayout recipientBar;private EditText recipient,body,search;private ImageButton send,attachment;
     private final ArrayList<MmsFiles.Attachment> attachments=new ArrayList<>();private LinearLayout attachmentStrip;private ScrollView attachmentScroll;private String pickerAddress="";
     private long thread=-1;private String address="",draft="",filter="";private boolean composing,busy,preparing;private volatile boolean started;private volatile int generation;private int limit=200;private Rows rows;private boolean firstLoad;
     private final Runnable refresh=this::load;
+    private String loadProblem="";
+    private final Runnable accessSettled=()->{if(started){observe();updateInfo();if(rows.getCount()==0)load();}};
+    private final BroadcastReceiver smsRoleChanged=new BroadcastReceiver(){@Override public void onReceive(Context context,Intent intent){refreshAccess();}};
+    private void refreshAccess(){
+        if(!started)return;
+        observe();updateInfo();load();
+        main.removeCallbacks(accessSettled);main.postDelayed(accessSettled,700);
+    }
     private final SharedPreferences.OnSharedPreferenceChangeListener draftChanged=(prefs,key)->{if(started&&key!=null&&key.startsWith("attachments:")&&recipient!=null&&key.equals("attachments:"+SendCoordinator.key(recipient.getText().toString())))main.post(()->{if(prefs.contains("mms-submitted:"+SendCoordinator.key(address)))return;attachments.clear();attachments.addAll(MmsFiles.draft(this,address));updateAttachments();updateCounter();});if(started&&key!=null&&(key.startsWith("sending:")||key.startsWith("submitted:")||key.startsWith("error:")))main.post(this::syncSending);};
     private void syncSending(){
         if(body==null||recipient==null)return;String key=SendCoordinator.key(recipient.getText().toString());var prefs=getSharedPreferences("drafts",MODE_PRIVATE);
@@ -55,16 +63,16 @@ public final class MessagesActivity extends Activity {
         if("dev.sense.messages.QUICK_DRAFT".equals(action)){var prefs=getSharedPreferences("drafts",MODE_PRIVATE);address=prefs.getString("quick-address","");supplied=prefs.getString("quick-body","");composing=true;}
         if(supplied!=null){draft=supplied;composing=true;}else if(composing)draft=getSharedPreferences("drafts",MODE_PRIVATE).getString("body:"+SendCoordinator.key(address),"");
     }
-    @Override protected void onStart(){super.onStart();started=true;getSharedPreferences("drafts",MODE_PRIVATE).registerOnSharedPreferenceChangeListener(draftChanged);syncSending();MessageStore.WORK.execute(()->{try(SendLedger ledger=new SendLedger(this);MmsTransfers mms=new MmsTransfers(this)){ledger.reconcile(this);mms.reconcile(this);}catch(RuntimeException ignored){}});observe();load();}
+    @Override protected void onStart(){super.onStart();started=true;registerReceiver(smsRoleChanged,new IntentFilter(Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED),RECEIVER_EXPORTED);getSharedPreferences("drafts",MODE_PRIVATE).registerOnSharedPreferenceChangeListener(draftChanged);syncSending();MessageStore.WORK.execute(()->{try(SendLedger ledger=new SendLedger(this);MmsTransfers mms=new MmsTransfers(this)){ledger.reconcile(this);mms.reconcile(this);}catch(RuntimeException ignored){}});observe();load();}
     private void observe(){
         MessagesWidgetProvider.observe(this);MessagesWidgetProvider.refresh(this);
         getContentResolver().unregisterContentObserver(observer);
-        try{if(MessageStore.permission(this,Manifest.permission.READ_SMS)){getContentResolver().registerContentObserver(Telephony.Sms.CONTENT_URI,true,observer);getContentResolver().registerContentObserver(Telephony.Mms.CONTENT_URI,true,observer);}}catch(SecurityException ignored){}
+        try{if(MessageStore.permission(this,Manifest.permission.READ_SMS)){getContentResolver().registerContentObserver(Telephony.Sms.CONTENT_URI,true,observer);getContentResolver().registerContentObserver(Telephony.Mms.CONTENT_URI,true,observer);getContentResolver().registerContentObserver(Telephony.MmsSms.CONTENT_URI,true,observer);}}catch(SecurityException ignored){}
         try{if(MessageStore.permission(this,Manifest.permission.READ_CONTACTS))getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI,true,observer);}catch(SecurityException ignored){}
     }
-    @Override protected void onResume(){super.onResume();if(info!=null){updateInfo();load();}}
+    @Override protected void onResume(){super.onResume();if(info!=null)refreshAccess();}
     @Override protected void onPause(){saveDraft();super.onPause();}
-    @Override protected void onStop(){started=false;getSharedPreferences("drafts",MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(draftChanged);generation++;main.removeCallbacks(refresh);getContentResolver().unregisterContentObserver(observer);super.onStop();}
+    @Override protected void onStop(){started=false;unregisterReceiver(smsRoleChanged);main.removeCallbacks(accessSettled);getSharedPreferences("drafts",MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(draftChanged);generation++;main.removeCallbacks(refresh);getContentResolver().unregisterContentObserver(observer);super.onStop();}
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private TextView text(String value,int size,int color){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);return v;}
@@ -89,7 +97,7 @@ public final class MessagesActivity extends Activity {
         subtitleView=text("",13,0xffdddddd);subtitleView.setSingleLine();subtitleView.setVisibility(View.GONE);headings.addView(subtitleView);header.addView(headings,new LinearLayout.LayoutParams(0,-1,1));
         if(!composing)header.addView(icon(R.drawable.msg_message_icon_edit_rest,"New message",()->open(-1,"",getSharedPreferences("drafts",MODE_PRIVATE).getString("body:",""))),new LinearLayout.LayoutParams(dp(48),dp(48)));
         ImageButton overflow=SenseHeaderIconButton.overflow(this,"Message options");overflow.setOnClickListener(v->options(v));header.addView(overflow,new LinearLayout.LayoutParams(dp(48),-1));root.addView(header,new LinearLayout.LayoutParams(-1,dp(56)));
-        info=text("",14,Color.WHITE);info.setPadding(dp(12),dp(7),dp(12),dp(7));info.setBackgroundColor(0xff424a3c);info.setOnClickListener(v->setup());root.addView(info,new LinearLayout.LayoutParams(-1,-2));
+        info=text("",14,Color.WHITE);info.setPadding(dp(12),dp(7),dp(12),dp(7));info.setBackgroundColor(0xff424a3c);info.setOnClickListener(v->{if(!loadProblem.isEmpty()&&MessageStore.canReadSms(this)&&MessageStore.isDefault(this))load();else setup();});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
         content=vertical();content.setBackgroundColor(0xfff2f2f2);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         recipient=null;recipientBar=null;body=null;search=null;send=null;attachment=null;counter=null;
         if(composing){
@@ -101,8 +109,8 @@ public final class MessagesActivity extends Activity {
         }else{
             search=input("Search conversations");search.setSingleLine();search.setText(filter);search.setContentDescription("Search conversations");content.addView(search,new LinearLayout.LayoutParams(-1,dp(48)));search.addTextChangedListener(watcher(()->{filter=search.getText().toString();main.removeCallbacks(refresh);main.postDelayed(refresh,200);}));
         }
-        FrameLayout frame=new FrameLayout(this);list=new ListView(this);list.setDivider(composing?null:getDrawable(dev.sense.framework.R.drawable.sense_common_list_divider));list.setDividerHeight(composing?0:dp(1));list.setCacheColorHint(Color.TRANSPARENT);list.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);list.setStackFromBottom(composing);frame.addView(list,new FrameLayout.LayoutParams(-1,-1));
-        TextView empty=text(composing?"No messages yet":"No conversations",18,0xff6a6a65);empty.setGravity(Gravity.CENTER);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);content.addView(frame,new LinearLayout.LayoutParams(-1,0,1));rows=new Rows();list.setAdapter(rows);
+        FrameLayout frame=new FrameLayout(this);list=new ListView(this);list.setDivider(composing?null:getDrawable(dev.sense.framework.R.drawable.sense_common_list_divider));list.setDividerHeight(composing?0:dp(1));list.setCacheColorHint(Color.TRANSPARENT);list.setTranscriptMode(composing?ListView.TRANSCRIPT_MODE_NORMAL:ListView.TRANSCRIPT_MODE_DISABLED);list.setStackFromBottom(composing);frame.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        TextView empty=text(composing?"No messages yet":"No conversations",18,0xff6a6a65);emptyView=empty;empty.setGravity(Gravity.CENTER);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setEmptyView(empty);content.addView(frame,new LinearLayout.LayoutParams(-1,0,1));rows=new Rows();list.setAdapter(rows);
         list.setOnItemClickListener((parent,view,index,id)->{if(composing){int messageIndex=index-(rows.earlier?1:0);if(messageIndex>=0&&messageIndex<rows.messages.size()&&rows.messages.get(messageIndex).download()){downloadMms(rows.messages.get(messageIndex));return;}if(index==0&&rows.earlier){limit+=200;load();}return;}MessageStore.ThreadRow row=rows.threads.get(index);open(row.id(),row.address(),getSharedPreferences("drafts",MODE_PRIVATE).getString("body:"+SendCoordinator.key(row.address()),""));});
         list.setOnItemLongClickListener((parent,view,index,id)->{if(composing){int pos=index-(rows.earlier?1:0);if(pos>=0&&pos<rows.messages.size()){messageMenu(rows.messages.get(pos));return true;}}return false;});
         if(composing){
@@ -123,19 +131,30 @@ public final class MessagesActivity extends Activity {
     private void updateCounter(){if(body==null)return;int[] length=SmsMessage.calculateLength(body.getText(),false);counter.setText(attachments.isEmpty()?length[2]+"\n"+length[0]:"MMS");counter.setContentDescription(attachments.isEmpty()?length[2]+" characters remaining, "+length[0]+" SMS parts":"MMS with "+attachments.size()+" attachments");if(attachment!=null)attachment.setEnabled(!busy&&!preparing);if(send!=null)send.setEnabled(!busy&&!preparing&&(!body.getText().toString().isBlank()||!attachments.isEmpty()));if(send!=null)send.setContentDescription(attachments.isEmpty()?"Send SMS":"Send MMS");}
     private void updateInfo(){
         String message="";if(!MessageStore.isDefault(this))message="Tap to make Sense Messages your default SMS app";
-        else if(!MessageStore.permission(this,Manifest.permission.READ_SMS)||!MessageStore.permission(this,Manifest.permission.SEND_SMS)||!MessageStore.permission(this,Manifest.permission.RECEIVE_SMS))message="Tap to allow SMS access";
+        else if(!MessageStore.canReadSms(this)||!MessageStore.permission(this,Manifest.permission.SEND_SMS)||!MessageStore.permission(this,Manifest.permission.RECEIVE_SMS))message="Tap to allow SMS access";
+        else if(!loadProblem.isEmpty())message=loadProblem;
         else if(!getSystemService(NotificationManager.class).areNotificationsEnabled())message="Message notifications are off · tap to enable";
         info.setText(message);info.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
     }
-    private void setup(){
+    private void setup(){setup(true);}
+    private void setup(boolean showNotificationSettings){
         RoleManager roles=getSystemService(RoleManager.class);
         if(!MessageStore.isDefault(this)){if(roles!=null&&roles.isRoleAvailable(RoleManager.ROLE_SMS))startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_SMS),1);else toast("SMS is not available on this device.");return;}
         ArrayList<String> needed=new ArrayList<>();for(String p:new String[]{Manifest.permission.READ_SMS,Manifest.permission.SEND_SMS,Manifest.permission.RECEIVE_SMS,Manifest.permission.POST_NOTIFICATIONS,Manifest.permission.READ_PHONE_STATE})if(!MessageStore.permission(this,p))needed.add(p);
         if(!needed.isEmpty()){requestPermissions(needed.toArray(String[]::new),2);return;}
-        startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+        refreshAccess();
+        if(!MessageStore.canReadSms(this)){if(showNotificationSettings)startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));return;}
+        if(showNotificationSettings&&!getSystemService(NotificationManager.class).areNotificationsEnabled())startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
     }
-    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(started)observe();updateInfo();load();if(request==2&&!MessageStore.permission(this,Manifest.permission.READ_SMS))new AlertDialog.Builder(this).setMessage("SMS access is needed to display your messages. You can allow it in Android app settings.").setPositiveButton("App settings",(d,w)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).setNegativeButton("Cancel",null).show();}
-    private void options(View anchor){PopupMenu menu=new PopupMenu(this,anchor,Gravity.END);menu.getMenu().add("Default SMS and permissions").setOnMenuItemClickListener(i->{setup();return true;});menu.getMenu().add("Show contact names").setOnMenuItemClickListener(i->{requestPermissions(new String[]{Manifest.permission.READ_CONTACTS},3);return true;});menu.getMenu().add("About SMS and MMS").setOnMenuItemClickListener(i->{about();return true;});menu.getMenu().add("Android default apps").setOnMenuItemClickListener(i->{startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));return true;});menu.show();}
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);refreshAccess();if(request==2&&!MessageStore.permission(this,Manifest.permission.READ_SMS))new AlertDialog.Builder(this).setMessage("SMS access is needed to display your messages. You can allow it in Android app settings.").setPositiveButton("App settings",(d,w)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).setNegativeButton("Cancel",null).show();}
+    private void options(View anchor){PopupMenu menu=new PopupMenu(this,anchor,Gravity.END);menu.getMenu().add("Default SMS and permissions").setOnMenuItemClickListener(i->{setup();return true;});menu.getMenu().add("Show contact names").setOnMenuItemClickListener(i->{requestPermissions(new String[]{Manifest.permission.READ_CONTACTS},3);return true;});menu.getMenu().add("Widget card count").setOnMenuItemClickListener(i->{widgetCardCount();return true;});menu.getMenu().add("About SMS and MMS").setOnMenuItemClickListener(i->{about();return true;});menu.getMenu().add("Android default apps").setOnMenuItemClickListener(i->{startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));return true;});menu.show();}
+    private void widgetCardCount(){
+        LinearLayout content=vertical();content.setPadding(dp(20),dp(12),dp(20),dp(8));
+        TextView explanation=text("Maximum conversations in each Cards widget",16,0xff333333);content.addView(explanation);
+        NumberPicker count=new NumberPicker(this);count.setMinValue(1);count.setMaxValue(50);count.setWrapSelectorWheel(false);count.setValue(MessagesWidgetProvider.cardLimit(this));count.setContentDescription("Widget card count");
+        content.addView(count,new LinearLayout.LayoutParams(-1,dp(160)));
+        new AlertDialog.Builder(this).setTitle("Widget card count").setView(content).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,which)->{count.clearFocus();MessagesWidgetProvider.setCardLimit(this,count.getValue());}).show();
+    }
     private void about(){new AlertDialog.Builder(this).setTitle("Sense Messages").setMessage("SMS and carrier MMS are supported. Add a photo, video, audio file or contact card using the attachment button. Photos are resized to your carrier's message limit; other files must already fit. Sending uses the selected SIM and carrier charges may apply.\n\nTap an incoming MMS notification in the conversation to download it. RCS and group MMS composition are not supported.").setPositiveButton("OK",null).show();}
     private void attachmentMenu(){if(busy||preparing)return;new AlertDialog.Builder(this).setTitle("Attach").setItems(new String[]{"Picture","Video","Audio","Contact card"},(dialog,which)->{
         pickerAddress=recipient.getText().toString();Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(new String[]{"image/*","video/*","audio/*","text/*"}[which]).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);if(which==3)pick.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"text/vcard","text/x-vcard"});
@@ -184,7 +203,7 @@ public final class MessagesActivity extends Activity {
     private void open(long id,String number,String text){saveDraft();thread=id;address=number;draft=text;attachments.clear();attachments.addAll(MmsFiles.draft(this,number));composing=true;navigationAnimation=1;render();}
     private void saveDraft(){if(body!=null&&recipient!=null){address=recipient.getText().toString();draft=body.getText().toString();MmsFiles.save(this,address,attachments);getSharedPreferences("drafts",MODE_PRIVATE).edit().putString("body:"+SendCoordinator.key(address),draft).apply();}}
     private void pickContact(){try{startActivityForResult(new Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI),4);}catch(ActivityNotFoundException e){toast("No contact picker is installed. Enter a phone number.");}}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==5&&result==RESULT_OK&&data!=null)importAttachments(data);if(request==1&&result==RESULT_OK)setup();if(request==4&&result==RESULT_OK&&data!=null&&data.getData()!=null){Uri uri=data.getData();MessageStore.WORK.execute(()->{try(Cursor c=getContentResolver().query(uri,new String[]{ContactsContract.CommonDataKinds.Phone.NUMBER},null,null,null)){if(c!=null&&c.moveToFirst()){String number=c.getString(0);main.post(()->{if(recipient!=null)recipient.setText(number);});}}catch(RuntimeException e){main.post(()->toast("Could not read the selected contact."));}});}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==5&&result==RESULT_OK&&data!=null)importAttachments(data);if(request==1){refreshAccess();if(result==RESULT_OK&&MessageStore.isDefault(this))setup(false);}if(request==4&&result==RESULT_OK&&data!=null&&data.getData()!=null){Uri uri=data.getData();MessageStore.WORK.execute(()->{try(Cursor c=getContentResolver().query(uri,new String[]{ContactsContract.CommonDataKinds.Phone.NUMBER},null,null,null)){if(c!=null&&c.moveToFirst()){String number=c.getString(0);main.post(()->{if(recipient!=null)recipient.setText(number);});}}catch(RuntimeException e){main.post(()->toast("Could not read the selected contact."));}});}}
     private void chooseSend(){
         if(busy||preparing)return;if(!MessageStore.isDefault(this)||!MessageStore.permission(this,Manifest.permission.SEND_SMS)||!MessageStore.permission(this,Manifest.permission.READ_SMS)){setup();return;}
         String number;try{number=SmsSender.address(recipient.getText().toString());}catch(IllegalArgumentException e){recipient.setError(e.getMessage());return;}
@@ -200,19 +219,64 @@ public final class MessagesActivity extends Activity {
         preparing=false;saveDraft();if(attachments.isEmpty())SendCoordinator.send(this,number,text,subscription);else SendCoordinator.sendMms(this,number,text,List.copyOf(attachments),subscription);syncSending();
     }
     private void load(){
-        if(!started||list==null)return;int serial=++generation;boolean detail=composing;long id=thread;String number=address,query=filter;int count=limit;
-        if(!MessageStore.permission(this,Manifest.permission.READ_SMS)){rows.threads=List.of();rows.messages=List.of();rows.notifyDataSetChanged();updateInfo();return;}
-        MessageStore.WORK.execute(()->{try{
-            if(!started||serial!=generation)return;List<MessageStore.ThreadRow> threads=detail?List.of():MessageStore.threads(this,query,()->!started||serial!=generation);List<MessageStore.Message> messages=detail?MessageStore.conversation(this,id,number,count+1):List.of();
-            boolean earlier=messages.size()>count;if(earlier)messages=new ArrayList<>(messages.subList(1,messages.size()));
-            long resolved=id;if(detail&&resolved<0&&!messages.isEmpty())resolved=messages.get(0).thread();String name=detail?MessageStore.contactName(this,number):"";
-            final long loadedThread=resolved;final List<MessageStore.Message> loaded=messages;
-            main.post(()->{if(!started||serial!=generation)return;int first=list.getFirstVisiblePosition();View firstView=list.getChildAt(0);int top=firstView==null?0:firstView.getTop();boolean bottom=firstLoad||list.getLastVisiblePosition()>=rows.getCount()-2;int previous=rows.getCount();rows.threads=threads;rows.messages=loaded;rows.earlier=earlier;rows.notifyDataSetChanged();
-                if(detail){thread=loadedThread;titleView.setText(number.isBlank()?"New message":name);subtitleView.setText(number);subtitleView.setVisibility(!number.isBlank()&&!name.equals(number)?View.VISIBLE:View.GONE);if(loadedThread>0&&!recipient.hasFocus())recipientBar.setVisibility(View.GONE);if(bottom)list.setSelection(rows.getCount()-1);else list.setSelectionFromTop(first+Math.max(0,rows.getCount()-previous),top);}
-                firstLoad=false;
-                if(detail&&loadedThread>0&&hasWindowFocus()&&loaded.stream().anyMatch(m->!m.read()&&m.type()==1))MessageStore.WORK.execute(()->{try{MessageStore.markRead(this,loadedThread);}catch(RuntimeException ignored){}});
-            });
-        }catch(RuntimeException e){main.post(()->{if(serial==generation){toast("Messages unavailable. Check SMS access in Message options.");updateInfo();}});}});
+        if(!started||list==null)return;
+        int serial=++generation;boolean detail=composing,empty=rows.getCount()==0;long id=thread;String number=address,query=filter;int count=limit;
+        loadProblem="";
+        if(!MessageStore.canReadSms(this)){
+            rows.threads=List.of();rows.messages=List.of();rows.notifyDataSetChanged();emptyView.setText("Allow SMS access to see your messages");updateInfo();
+            MessageStore.WORK.execute(()->{try(MessageCache cache=new MessageCache(this)){cache.clear();}});return;
+        }
+        if(empty)emptyView.setText("Loading messages…");
+        MessageStore.WORK.execute(()->{try(MessageCache cache=new MessageCache(this)){
+            if(!started||serial!=generation)return;
+            MessageStore.Inbox cachedInbox=detail?null:cache.inbox(query);
+            MessageStore.History cachedHistory=detail?cache.history(id,number,count+1):null;
+            if(empty&&(cachedInbox!=null||cachedHistory!=null))postLoaded(serial,detail,id,number,query,count,
+                    cachedInbox==null?new MessageStore.Inbox(List.of(),""):cachedInbox,
+                    cachedHistory==null?new MessageStore.History(List.of(),""):cachedHistory,number,true);
+            if(!started||serial!=generation)return;
+            MessageStore.Inbox inbox=detail?new MessageStore.Inbox(List.of(),""):MessageStore.inbox(this,query,()->!started||serial!=generation,
+                    empty&&cachedInbox==null?partial->main.post(()->showInboxBatch(serial,partial)):null);
+            MessageStore.History history=detail?MessageStore.history(this,id,number,count+1):new MessageStore.History(List.of(),"");
+            if(!started||serial!=generation)return;
+            if(!MessageStore.canReadSms(this)){cache.clear();return;}
+            long resolved=id;if(detail&&resolved<0&&!history.rows().isEmpty())resolved=history.rows().get(0).thread();
+            if(detail)cache.saveHistory(resolved,number,history);else if(query.isBlank())cache.saveInbox(inbox);
+            String name=detail?MessageStore.contactName(this,number):"";
+            postLoaded(serial,detail,resolved,number,query,count,inbox,history,name,false);
+        }catch(RuntimeException e){main.post(()->{if(started&&serial==generation){android.util.Log.w("SenseMessages","Conversation query failed",e);loadProblem="Messages could not be loaded · tap to retry";emptyView.setText("Messages could not be loaded. Tap the banner to retry.");updateInfo();}});}});
+    }
+    private void postLoaded(int serial,boolean detail,long id,String number,String query,int count,MessageStore.Inbox inbox,MessageStore.History history,String name,boolean cached){
+        List<MessageStore.Message> messages=history.rows();boolean earlier=messages.size()>count;
+        if(earlier)messages=List.copyOf(messages.subList(messages.size()-count,messages.size()));
+        final List<MessageStore.Message> loaded=messages;
+        main.post(()->{
+            if(!started||serial!=generation||!MessageStore.canReadSms(this))return;
+            if(!detail){showInboxBatch(serial,inbox);emptyView.setText(!inbox.problem().isEmpty()?"Messages could not be loaded. Tap the banner to retry.":query.isBlank()?"No SMS or MMS conversations":"No matching conversations");firstLoad=false;return;}
+            int first=list.getFirstVisiblePosition();View firstView=list.getChildAt(0);int top=firstView==null?0:firstView.getTop();
+            boolean bottom=firstLoad||list.getLastVisiblePosition()>=rows.getCount()-2;int previous=rows.getCount();
+            rows.threads=List.of();rows.messages=loaded;rows.earlier=earlier;rows.notifyDataSetChanged();loadProblem=history.problem();
+            emptyView.setText(!loadProblem.isEmpty()?"Messages could not be loaded. Tap the banner to retry.":"No messages yet");updateInfo();
+            thread=id;titleView.setText(number.isBlank()?"New message":name);subtitleView.setText(number);
+            subtitleView.setVisibility(!number.isBlank()&&!name.equals(number)?View.VISIBLE:View.GONE);
+            if(id>0&&!recipient.hasFocus())recipientBar.setVisibility(View.GONE);
+            if(bottom)list.setSelection(rows.getCount()-1);else list.setSelectionFromTop(first+Math.max(0,rows.getCount()-previous),top);
+            firstLoad=false;
+            if(!cached&&id>0&&hasWindowFocus()&&loaded.stream().anyMatch(m->!m.read()&&m.type()==1))MessageStore.WORK.execute(()->{try{MessageStore.markRead(this,id);}catch(RuntimeException ignored){}});
+        });
+    }
+    private void showInboxBatch(int serial,MessageStore.Inbox batch){
+        if(!started||serial!=generation||composing)return;
+        int first=list.getFirstVisiblePosition();View firstView=list.getChildAt(0);
+        int top=firstView==null?0:firstView.getTop();
+        long anchor=first>=0&&first<rows.threads.size()?rows.threads.get(first).id():-1;
+        boolean atTop=first==0&&(firstView==null||top>=list.getPaddingTop());
+        rows.threads=batch.rows();rows.messages=List.of();rows.earlier=false;rows.notifyDataSetChanged();
+        loadProblem=batch.problem();updateInfo();
+        // MMS merging and name enrichment may reorder/extend the list. Keep a
+        // scrolled conversation anchored, while leaving the newest rows at top.
+        if(atTop)list.setSelectionFromTop(0,list.getPaddingTop());
+        else if(anchor>=0)for(int i=0;i<rows.threads.size();i++)if(rows.threads.get(i).id()==anchor){list.setSelectionFromTop(i,top);break;}
     }
     private void messageMenu(MessageStore.Message message){ArrayList<String> actions=new ArrayList<>(List.of("Copy text"));if(message.type()==5)actions.add(message.error()==10001?"Review uncertain send":"Edit and resend");if(MessageStore.isDefault(this))actions.add("Delete message");new AlertDialog.Builder(this).setItems(actions.toArray(String[]::new),(dialog,index)->{String action=actions.get(index);if(action.equals("Copy text")){getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Message",message.body()));}else if((action.equals("Edit and resend")||action.equals("Review uncertain send"))){if(!message.mms())body.setText(message.body());else restoreMmsDraft(message);}else new AlertDialog.Builder(this).setMessage("Delete this message?").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->MessageStore.WORK.execute(()->{try{if(MessageStore.isDefault(this))getContentResolver().delete(ContentUris.withAppendedId(message.mms()?Telephony.Mms.CONTENT_URI:Telephony.Sms.CONTENT_URI,message.id()),null,null);}catch(RuntimeException e){main.post(()->toast("Could not delete this message."));}})).show();}).show();}
     private void restoreMmsDraft(MessageStore.Message message){
@@ -228,6 +292,8 @@ public final class MessagesActivity extends Activity {
                 MessageStore.Message message=messages.get(position-(earlier?1:0));boolean outgoing=message.type()!=1;LinearLayout line=new LinearLayout(MessagesActivity.this);line.setGravity(outgoing?Gravity.END:Gravity.START);
                 int leading=outgoing?73:4,trailing=outgoing?4:65;line.setPadding(dp(leading),dp(8),dp(trailing),0);
                 LinearLayout bubble=vertical();bubble.setBackgroundResource(outgoing?R.drawable.msg_message_conversation_me:R.drawable.msg_message_conversation_others);
+                boolean sending=message.type()==4||message.type()==6;
+                bubble.setAlpha(sending?.55f:1f);bubble.setContentDescription(sending?"Sending message":null);
                 int left=outgoing?8:23,right=outgoing?23:8;int available=parent.getWidth()>0?parent.getWidth():getResources().getDisplayMetrics().widthPixels;
                 int width=Math.max(dp(60),available-dp(leading+trailing));bubble.setPadding(dp(left),dp(8),dp(right),dp(11));
                 TextView text=text(message.body(),17,0xff202020);text.setOnLongClickListener(v->{messageMenu(message);return true;});bubble.setOnLongClickListener(v->{messageMenu(message);return true;});text.setMaxWidth(Math.max(1,width-dp(left+right)));bubble.addView(text);if(message.mms()){if(message.download()){Button download=button("Download MMS",()->downloadMms(message));bubble.addView(download,new LinearLayout.LayoutParams(-1,dp(48)));}else{LinearLayout media=vertical();bubble.addView(media);mmsParts(media,message,width-dp(left+right));}}

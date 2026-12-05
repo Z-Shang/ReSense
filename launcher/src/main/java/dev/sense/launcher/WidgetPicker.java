@@ -6,6 +6,10 @@ import java.util.List;
 
 /** Widget metadata catalogue; UI and lifecycle belong to WidgetPickerActivity. */
 final class WidgetPicker {
+    private static String providerName(Context context,AppWidgetProviderInfo info){
+        try{return context.getPackageManager().getApplicationLabel(context.getSystemService(android.content.pm.LauncherApps.class).getApplicationInfo(info.provider.getPackageName(),0,info.getProfile())).toString();}
+        catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException ignored){return info.provider.getPackageName();}
+    }
     record Row(String label,AppWidgetProviderInfo info,boolean header,int musicRows,boolean search,String group,String weatherStyle){boolean music(){return musicRows>0;}boolean weather(){return weatherStyle!=null;}}
     private record Group(String name,java.util.ArrayList<Row> widgets){}
     static List<Row> groupedRows(Context context,List<AppWidgetProviderInfo> providers){
@@ -14,9 +18,7 @@ final class WidgetPicker {
             String key=info.provider.getPackageName()+"/"+info.getProfile();
             Group group=groups.get(key);
             if(group==null){
-                String name=info.provider.getPackageName();
-                try{name=context.getPackageManager().getApplicationLabel(context.getPackageManager().getApplicationInfo(name,0)).toString();}
-                catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+                String name=providerName(context,info);
                 name=context.getPackageManager().getUserBadgedLabel(name,info.getProfile()).toString();
                 group=new Group(name,new java.util.ArrayList<>());groups.put(key,group);
             }
@@ -75,7 +77,7 @@ final class WidgetPicker {
             String name=row.music()?"HTC Sense Music":row.search()?"HTC Sense Search":row.weather()?"HTC Sense Weather":row.info().loadLabel(context.getPackageManager());
             String key=row.music()?"sense:music":row.search()?"sense:search":row.weather()?"sense:weather":row.group()+"/"+name;
             String application="Sense Launcher";
-            if(row.info()!=null)try{application=context.getPackageManager().getApplicationLabel(context.getPackageManager().getApplicationInfo(row.info().provider.getPackageName(),0)).toString();}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+            if(row.info()!=null)application=providerName(context,row.info());
             names.put(key,name);applications.put(key,application);
             String styleKey=row.music()?"music:"+row.musicRows():row.search()?"search":row.weather()?"weather:"+row.weatherStyle():row.info().provider.flattenToString()+"/"+row.info().getProfile();
             styles.computeIfAbsent(key,ignored->new java.util.ArrayList<>()).add(new Style(styleKey,name,row.info(),row.musicRows(),row.search(),row.weatherStyle()));

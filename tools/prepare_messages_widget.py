@@ -5,6 +5,7 @@ from pathlib import Path
 from mode10 import parse,integer,name_hash
 from decode_navbar import geometry
 from extract_weather_catalog import texture_records,decode_texture
+from recover_messages_widget_layout import recover as recover_layout
 
 PACKAGE='system/app/com.htc.htcmsgwidgets3d.apk'
 ALIASES={'header':1615986153,'panel':1908676829,'footer':542553615,'buttons':1144128466,
@@ -45,6 +46,7 @@ def prepare(rom,output):
         info=decode_texture(record,props,images/resource,flip_y=True);files.append({'source':source,'textureId':ident,'flippedY':True,'resource':resource,**info})
     (values/'messages_widget_assets.xml').write_text('<resources>\n'+''.join(f'    <item type="drawable" name="msg_widget_{name}">@drawable/msg_widget_tex_{ident:08x}</item>\n' for name,ident in ALIASES.items())+'</resources>\n')
     (raw/'msg_widget_provenance.json').write_text(json.dumps({'styles':[{'name':s,'span':[4,4]} for s in ('card','list','summary')],'scenes':scenes,'files':files},indent=2)+'\n')
+    (raw/'msg_widget_layout.json').write_text(json.dumps(recover_layout(rom),separators=(',',':'))+'\n')
     print(f'Recovered {len(scenes)} Messages scenes and {len(files)} widget images')
 
 if __name__=='__main__':

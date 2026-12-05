@@ -147,7 +147,10 @@ public final class LauncherSettingsActivity extends Activity {
             case "music"->"Sense Music · 4 × "+item.optInt("musicRows",2);
             case "search"->"Sense Search";
             case "widget"->{var info=android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(item.optInt("id"));yield info==null?"Unavailable widget":info.loadLabel(getPackageManager());}
-            default->{String name="App shortcut";var component=ComponentName.unflattenFromString(item.optString("component"));if(component!=null)try{name=getPackageManager().getActivityInfo(component,0).loadLabel(getPackageManager()).toString();}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}yield name;}
+            default->{String name=item.optString("label","App shortcut");var component=ComponentName.unflattenFromString(item.optString("component"));long serial=item.optLong("userSerial",LauncherProfiles.currentSerial(this));
+                var entry=component==null?null:AppCatalog.get(this).find(component,serial);if(entry!=null)name=entry.label();
+                else if(component!=null&&serial==LauncherProfiles.currentSerial(this))try{name=getPackageManager().getActivityInfo(component,0).loadLabel(getPackageManager()).toString();}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+                yield name+(serial!=LauncherProfiles.currentSerial(this)?" (Work)":"");}
         };
     }
     private void removeItem(String key){

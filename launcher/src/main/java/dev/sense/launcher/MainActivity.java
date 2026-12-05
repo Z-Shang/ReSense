@@ -47,6 +47,8 @@ public final class MainActivity extends Activity {
     private final Runnable catalogChanged=this::onCatalogChanged;
     private boolean drawer;
     private boolean frequentApps;
+    private boolean drawerWork;
+    private String profileUi="";
     private android.appwidget.AppWidgetHost widgetHost;
     private Workspace workspace;
     private DiscoverOverlay discover;
@@ -147,9 +149,7 @@ public final class MainActivity extends Activity {
                         new android.graphics.drawable.ColorDrawable(0xff1e1e1e),0,bars.top,0,0));
                 // InsetDrawable supplies padding too: apply safe layout padding after the background.
                 v.setPadding(bars.left,bars.top,bars.right,bottomSafe+dp(4));
-                LinearLayout drawerPanel=(LinearLayout)v;
-                for(int i=0;i<drawerPanel.getChildCount();i++)
-                    if(drawerPanel.getChildAt(i) instanceof SenseHeaderBar header)header.setTopInset(0);
+                // The root handles status-bar spacing; keep the header at its own 48dp height.
             }
             return insets;
         });
@@ -389,6 +389,8 @@ public final class MainActivity extends Activity {
 
     private void onCatalogChanged(){
         drawerViews.clear();
+        if(workspace!=null)workspace.refreshProfileShortcuts();
+        if(drawer&&!profileUi.equals(profileSignature())){showApps();return;}
         if(drawer && !isDestroyed() && root instanceof SenseDrawerLayout panel && drawerContent!=null)
             requestDrawerContents(panel,drawerContent,getSharedPreferences("drawer",0).getBoolean("listMode",false),frequentApps);
         warmDrawer();
@@ -412,13 +414,22 @@ public final class MainActivity extends Activity {
         header.setTitle(frequentApps?"Frequent":"All apps");
         header.setIconAction(listMode?dev.sense.framework.R.drawable.sense_common_icon_glance_grid_rest:dev.sense.framework.R.drawable.sense_common_icon_glance_list_view_rest,listMode?dev.sense.framework.R.drawable.sense_common_icon_glance_grid_on:dev.sense.framework.R.drawable.sense_common_icon_glance_list_view_on,listMode?"Switch to grid view":"Switch to list view",()->{preferences.edit().putBoolean("listMode",!listMode).apply();showApps();});
         header.setNavigationAction("Close app drawer",this::closeDrawer);
-        root.addView(header,new LinearLayout.LayoutParams(-1,dp(56)));
+        root.addView(header,new LinearLayout.LayoutParams(-1,dp(48)));
+        var profiles=LauncherProfiles.list(this);boolean hasWork=profiles.stream().anyMatch(LauncherProfiles.Profile::work);
+        if(!hasWork)drawerWork=false;
+        profileUi=profileSignature();
+        if(hasWork&&drawerWork){
+            boolean paused=profiles.stream().anyMatch(p->p.work()&&p.paused());
+            TextView toggle=dev.sense.framework.SenseStyle.action(this,paused?"Resume work apps":"Pause work apps",()->{for(var profile:LauncherProfiles.list(this))if(profile.work()&&(!paused||profile.paused()))LauncherProfiles.setPaused(this,profile.user(),!paused);});
+            root.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
+        }
         // The content slot has weight even before the initial scan finishes.
         FrameLayout content=new FrameLayout(this);drawerContent=content;
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
-        SenseTabBar tabs=new SenseTabBar(this);
-        for(boolean frequent:new boolean[]{true,false})tabs.addIconTab(frequent?"Frequent":"All apps",frequent?dev.sense.framework.R.drawable.sense_common_icon_starred_rest:dev.sense.framework.R.drawable.sense_common_icon_my_apps_rest,frequent?dev.sense.framework.R.drawable.sense_common_icon_starred_on:dev.sense.framework.R.drawable.sense_common_icon_my_apps_on,frequentApps==frequent,()->{frequentApps=frequent;showApps();});
-        root.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
+        DrawerTabBar tabs=new DrawerTabBar(this,frequentApps,hasWork,drawerWork,
+                ()->{frequentApps=true;showApps();},()->{frequentApps=false;showApps();},()->{drawerWork=!drawerWork;showApps();});
+        // The stock nine-patch has a 100px intrinsic height; size the strip to its controls.
+        root.addView(tabs,new LinearLayout.LayoutParams(-1,dp(48)));
         LinearLayout placeholder=new LinearLayout(this);
         placeholder.addView(label("Loading apps…",18),new LinearLayout.LayoutParams(0,-1,1));
         placeholder.addView(new FrameLayout(this),new LinearLayout.LayoutParams(dp(DRAWER_INDEX_WIDTH_DP),-1));
@@ -438,9 +449,11 @@ public final class MainActivity extends Activity {
             content.removeAllViews();content.addView(cached.row(),new FrameLayout.LayoutParams(-1,-1));
             panel.setScrollingContent(cached.scroll());return;
         }
+        boolean selectedWork=drawerWork;
         drawerWorker.execute(()->{
             if(generation!=drawerGeneration)return;
-            java.util.List<AppCatalog.Entry> apps=frequent?AppRecency.ordered(this,snapshot):snapshot;
+            java.util.List<AppCatalog.Entry> filtered=snapshot.stream().filter(app->app.work()==selectedWork&&!app.paused()).toList();
+            java.util.List<AppCatalog.Entry> apps=frequent?AppRecency.ordered(this,filtered):filtered;
             runOnUiThread(()->{
                 if(!isCurrentDrawer(panel,generation))return;
                 panel.runWhenIdle(()->{if(isCurrentDrawer(panel,generation))bindDrawerContents(panel,content,listMode,frequent,apps,generation,snapshot,requestedUsage);});
@@ -450,7 +463,7 @@ public final class MainActivity extends Activity {
     private boolean isCurrentDrawer(SenseDrawerLayout panel,int generation){
         return !isDestroyed() && drawer && root==panel && drawerGeneration==generation;
     }
-    private String drawerCacheKey(boolean listMode,boolean frequent){return (frequent?"frequent":"all")+(listMode?":list":":grid");}
+    private String drawerCacheKey(boolean listMode,boolean frequent){return (frequent?"frequent":"all")+(listMode?":list":":grid")+(drawerWork?":work":":personal");}
     private void bindDrawerContents(SenseDrawerLayout panel,FrameLayout content,boolean listMode,boolean frequent,java.util.List<AppCatalog.Entry> apps,int generation,java.util.List<AppCatalog.Entry> snapshot,long requestedUsage){
         DrawerViews views=createDrawerViews(listMode,frequent,apps,snapshot,requestedUsage);
         drawerViews.put(drawerCacheKey(listMode,frequent),views);
@@ -462,7 +475,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll;
         if(apps.isEmpty()){
             scroll=new ScrollView(this);scroll.setFillViewport(true);
-            scroll.addView(label(frequent?"Launch apps from this launcher to build your Frequent list.":"No apps found.",16));
+            scroll.addView(label(drawerWork&&LauncherProfiles.list(this).stream().anyMatch(p->p.work()&&p.paused())?"Work apps are paused.":frequent?"Launch apps from this launcher to build your Frequent list.":"No apps found.",16));
         }else scroll=new DrawerAppViewport(this,apps,listMode,frequent,
                 ()->listMode?new SenseAppRow(this):new SenseAppIcon(this),this::bindDrawerIcon);
         row.addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
@@ -480,10 +493,11 @@ public final class MainActivity extends Activity {
     private void warmDrawer(){
         if(isDestroyed() || appCatalog==null || !appCatalog.loaded() || drawer || root==null)return;
         int warming=++warmGeneration;
-        var snapshot=appCatalog.entries();long requestedUsage=usageVersion;
+        var snapshot=appCatalog.entries();long requestedUsage=usageVersion;boolean selectedWork=drawerWork;
         boolean listMode=getSharedPreferences("drawer",0).getBoolean("listMode",false);
         drawerWorker.execute(()->{
-            var frequent=AppRecency.ordered(this,snapshot);
+            var filtered=snapshot.stream().filter(app->app.work()==selectedWork&&!app.paused()).toList();
+            var frequent=AppRecency.ordered(this,filtered);
             runOnUiThread(()->{
                 if(isDestroyed() || drawer || warming!=warmGeneration || snapshot!=appCatalog.entries() || requestedUsage!=usageVersion)return;
                 android.os.Looper.myQueue().addIdleHandler(()->{
@@ -491,7 +505,7 @@ public final class MainActivity extends Activity {
                     for(boolean isFrequent:new boolean[]{false,true}){
                         String key=drawerCacheKey(listMode,isFrequent);DrawerViews cached=drawerViews.get(key);
                         if(cached==null || cached.catalog()!=snapshot || (isFrequent && cached.usageVersion()!=requestedUsage))
-                            drawerViews.put(key,createDrawerViews(listMode,isFrequent,isFrequent?frequent:snapshot,snapshot,requestedUsage));
+                            drawerViews.put(key,createDrawerViews(listMode,isFrequent,isFrequent?frequent:filtered,snapshot,requestedUsage));
                     }
                     return false;
                 });
@@ -505,12 +519,13 @@ public final class MainActivity extends Activity {
     }
     private void bindDrawerIcon(SenseAppIcon icon,AppCatalog.Entry app){
         icon.setApp(app.label(),app.drawable(this));
-        icon.setOnClickListener(v->open(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
-        drawerAppMenu.bind(icon,app,()->startDrawerDrag(app),()->{showHome(false);workspace.addShortcut(app.component());});
+        icon.setContentDescription(app.label()+(app.work()?", Work":""));
+        icon.setOnClickListener(v->launchApp(app.component(),app.serial()));
+        drawerAppMenu.bind(icon,app,()->startDrawerDrag(app),()->{showHome(false);workspace.addShortcut(app);});
     }
     private void startDrawerDrag(AppCatalog.Entry app){
             showHome(false);
-            workspace.post(()->workspace.startDragAndDrop(new android.content.ClipData("App",new String[]{"text/vnd.sense.app"},new android.content.ClipData.Item(app.component().flattenToString())),new View.DragShadowBuilder(workspace){
+            workspace.post(()->workspace.startDragAndDrop(new android.content.ClipData("App",new String[]{"text/vnd.sense.app"},new android.content.ClipData.Item(new Intent().putExtra("component",app.component().flattenToString()).putExtra("userSerial",app.serial()).putExtra("label",app.label()))),new View.DragShadowBuilder(workspace){
                 @Override public void onProvideShadowMetrics(android.graphics.Point size,android.graphics.Point touch){size.set(dp(56),dp(56));touch.set(dp(28),dp(28));}
                 @Override public void onDrawShadow(android.graphics.Canvas canvas){var image=app.drawable(MainActivity.this);image.setBounds(0,0,dp(56),dp(56));image.draw(canvas);}
             },null,0));
@@ -537,6 +552,16 @@ public final class MainActivity extends Activity {
         open(phone != null ? phone : new Intent(Intent.ACTION_DIAL));
     }
 
+    private String profileSignature(){return LauncherProfiles.list(this).toString();}
+    void launchApp(android.content.ComponentName component,long serial){
+        var user=LauncherProfiles.user(this,serial);
+        if(user==null){Toast.makeText(this,"This app's profile is no longer available",Toast.LENGTH_SHORT).show();return;}
+        if(LauncherProfiles.paused(this,user)){LauncherProfiles.setPaused(this,user,false);return;}
+        try{
+            getSystemService(android.content.pm.LauncherApps.class).startMainActivity(component,user,null,null);
+            var entry=appCatalog.find(component,serial);if(entry!=null){AppRecency.record(this,entry);usageVersion++;}
+        }catch(SecurityException|android.content.ActivityNotFoundException error){Toast.makeText(this,"App unavailable in this profile",Toast.LENGTH_SHORT).show();}
+    }
     void open(Intent intent) {
         try {
             startActivity(intent);
@@ -643,7 +668,7 @@ public final class MainActivity extends Activity {
             if("provider".equals(kind)){
                 android.content.ComponentName component=data.getParcelableExtra("provider",android.content.ComponentName.class);
                 android.os.UserHandle profile=data.getParcelableExtra("profile",android.os.UserHandle.class);
-                for(var info:android.appwidget.AppWidgetManager.getInstance(this).getInstalledProviders())if(info.provider.equals(component)&&info.getProfile().equals(profile)){bindSelectedWidget(info);return;}
+                for(var info:LauncherProfiles.widgets(this))if(info.provider.equals(component)&&info.getProfile().equals(profile)){bindSelectedWidget(info);return;}
                 android.widget.Toast.makeText(this,"This widget is no longer installed",android.widget.Toast.LENGTH_SHORT).show();
             }
             return;
@@ -658,7 +683,7 @@ public final class MainActivity extends Activity {
         MediaRepository.get(this).refreshAccess();
         followDisplayRefreshRate();
         if(appCatalog!=null)appCatalog.ensureLoaded();
-        if(workspace!=null)workspace.reloadSavedSettings();
+        if(workspace!=null){workspace.reloadSavedSettings();workspace.refreshProfileShortcuts();}
         if (drawer) showApps();else warmDrawer();
         if(fullscreenWeather!=null)fullscreenWeather.resume(pendingSettingsAction==null);
         if(pendingSettingsAction!=null){

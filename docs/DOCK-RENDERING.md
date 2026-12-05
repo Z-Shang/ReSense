@@ -41,3 +41,10 @@ The native Fusion hierarchy, sensor rotations, depth tracks, and carousel loop
 are not emulated. The outgoing page is captured once; the incoming page remains
 live. The dock stays still while its indicator interpolates. Android's disabled
 animation setting skips the transition, and detachment releases the snapshot.
+
+The current desktop transition now uses the recovered 900-unit ring radius,
+45-degree slot spacing, curved X/Z motion and separate outgoing twist, replacing
+the older linear slide described above. See
+[the carousel implementation notes](ROSIE-CAROUSEL-RESEARCH.md#modern-adjacent-page-implementation)
+for camera choices, validation and remaining fast-fling limitations. The dock and
+its touch-following page indicator remain stationary relative to the screen.

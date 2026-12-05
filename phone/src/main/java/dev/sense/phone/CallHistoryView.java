@@ -61,6 +61,7 @@ final class CallHistoryView extends LinearLayout {
             return direction() + (duration > 0 ? " · " + durationText : "");
         }
     }
+    private final boolean compact;
     private final Activity activity;
     private final Runnable requestPermission;
     private final Consumer<String> selectNumber;
@@ -84,8 +85,11 @@ final class CallHistoryView extends LinearLayout {
     };
 
     CallHistoryView(Activity activity, Runnable requestPermission, Consumer<String> selectNumber) {
-        super(activity); this.activity=activity;this.requestPermission=requestPermission;this.selectNumber=selectNumber;
-        setOrientation(VERTICAL);setBackgroundColor(0xfffafafa);callType=activity.getPreferences(0).getInt("historyViewType",0);if(callType<0||callType>=VIEW_LABELS.length)callType=0;
+        this(activity,requestPermission,selectNumber,false);
+    }
+    CallHistoryView(Activity activity,Runnable requestPermission,Consumer<String> selectNumber,boolean compact){
+        super(activity);this.compact=compact;this.activity=activity;this.requestPermission=requestPermission;this.selectNumber=selectNumber;
+        setOrientation(VERTICAL);setBackgroundColor(compact?Color.BLACK:0xfffafafa);callType=compact?0:activity.getPreferences(0).getInt("historyViewType",0);if(callType<0||callType>=VIEW_LABELS.length)callType=0;
     }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView text(String value, int size, int color) {
@@ -108,7 +112,12 @@ final class CallHistoryView extends LinearLayout {
         worker.shutdownNow();super.onDetachedFromWindow();
     }
     private void permissionView() {
-        removeAllViews();addHeader();
+        removeAllViews();if(!compact)addHeader();
+        if(compact){
+            boolean blocked=activity.getPreferences(0).getBoolean("historyPermissionRequested",false)&&!activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CALL_LOG);
+            TextView allow=text(blocked?"Open app permissions for recent calls":"Allow call log access to show recent calls",15,Color.WHITE);allow.setPadding(dp(16),dp(16),dp(16),dp(16));
+            allow.setOnClickListener(v->{if(blocked)activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",activity.getPackageName(),null)));else{activity.getPreferences(0).edit().putBoolean("historyPermissionRequested",true).apply();requestPermission.run();}});addView(allow);return;
+        }
         TextView heading=text("Call log access",22,0xff222222);heading.setPadding(dp(20),dp(24),dp(20),dp(8));addView(heading);
         TextView explanation=text("Allow call log access to show incoming, outgoing and missed calls from your phone.",16,0xff555555);
         explanation.setPadding(dp(20),dp(8),dp(20),dp(16));addView(explanation);
@@ -125,8 +134,8 @@ final class CallHistoryView extends LinearLayout {
         return dev.sense.framework.SenseStyle.action(activity,title,()->{});
     }
     private void buildList() {
-        addHeader();
-        status=text("Loading call history…",14,0xff555555);status.setGravity(Gravity.CENTER);status.setPadding(dp(12),dp(12),dp(12),dp(12));addView(status);
+        if(!compact)addHeader();
+        status=text("Loading call history…",14,compact?0xffcccccc:0xff555555);status.setGravity(Gravity.CENTER);status.setPadding(dp(12),dp(12),dp(12),dp(12));addView(status);
         list=new ListView(activity);dev.sense.framework.SenseStyle.list(list);
         more=action("Load older calls");more.setOnClickListener(v->load(false));list.addFooterView(more,null,false);
         list.setAdapter(adapter);list.setOnItemClickListener((parent,view,position,id)->{
@@ -161,14 +170,14 @@ final class CallHistoryView extends LinearLayout {
         if(!permitted()){generation++;permissionView();return;}
         if(loading && !reset)return;
         int token=++generation;
-        int selectedType=callType;
+        int selectedType=callType,pageSize=compact?20:100;
         int offset=reset?0:entries.size();
         loading=true;more.setEnabled(false);
         if(reset){entries.clear();rows.clear();adapter.notifyDataSetChanged();status.setText("Loading call history…");status.setVisibility(VISIBLE);}
         worker.execute(()->{
             ArrayList<Entry> page=new ArrayList<>();String error=null;
             try {
-                Uri uri=Calls.CONTENT_URI.buildUpon().appendQueryParameter(Calls.LIMIT_PARAM_KEY,"100").appendQueryParameter(Calls.OFFSET_PARAM_KEY,Integer.toString(offset)).build();
+                Uri uri=Calls.CONTENT_URI.buildUpon().appendQueryParameter(Calls.LIMIT_PARAM_KEY,Integer.toString(pageSize)).appendQueryParameter(Calls.OFFSET_PARAM_KEY,Integer.toString(offset)).build();
                 String[] projection={Calls._ID,Calls.NUMBER,Calls.CACHED_NAME,Calls.TYPE,Calls.DATE,Calls.DURATION,Calls.NUMBER_PRESENTATION};
                 try(Cursor cursor=activity.getContentResolver().query(uri,projection,selectedType==0?null:Calls.TYPE+"=?",selectedType==0?null:new String[]{Integer.toString(selectedType)},Calls.DATE+" DESC, "+Calls._ID+" DESC")){
                     if(cursor==null)throw new IllegalStateException("Call log provider unavailable");
@@ -190,7 +199,7 @@ final class CallHistoryView extends LinearLayout {
                 if(failure!=null){status.setText(failure);status.setVisibility(VISIBLE);status.setOnClickListener(v->{if(permitted())load(true);else permissionView();});return;}
                 status.setOnClickListener(null);entries.addAll(page);rebuildRows();adapter.notifyDataSetChanged();
                 status.setText(callType==0?"No calls yet":"No "+VIEW_LABELS[callType].toLowerCase(java.util.Locale.ROOT));status.setVisibility(entries.isEmpty()?VISIBLE:GONE);
-                more.setVisibility(page.size()==100?VISIBLE:GONE);
+                more.setVisibility(page.size()==pageSize?VISIBLE:GONE);
                 if(reset)list.setSelection(0);
             });
         });
@@ -206,7 +215,7 @@ final class CallHistoryView extends LinearLayout {
         rows.clear();LocalDate previous=null,today=LocalDate.now();
         for(Entry entry:entries){
             LocalDate current=day(entry.date());
-            if(!current.equals(previous)){
+            if(!compact&&!current.equals(previous)){
                 rows.add(current.equals(today)?"Today":current.equals(today.minusDays(1))?"Yesterday":DateUtils.formatDateTime(activity,entry.date(),DateUtils.FORMAT_SHOW_DATE|DateUtils.FORMAT_SHOW_YEAR|DateUtils.FORMAT_ABBREV_MONTH));previous=current;
             }rows.add(entry);
         }
@@ -239,7 +248,8 @@ final class CallHistoryView extends LinearLayout {
         void bind(Entry entry){
             boolean missed=entry.type()==Calls.MISSED_TYPE;
             icon.setImageResource(missed?dev.sense.framework.R.drawable.sense_common_icon_callhistory_misscall:entry.type()==Calls.OUTGOING_TYPE?dev.sense.framework.R.drawable.sense_common_icon_callhistory_outgoing:dev.sense.framework.R.drawable.sense_common_icon_callhistory_incoming);
-            name.setText(entry.title());name.setTextColor(missed?0xffb42117:0xff202020);
+            name.setText(entry.title());name.setTextColor(missed?0xffb42117:compact?Color.WHITE:0xff202020);
+            if(compact){number.setTextColor(0xffbcbcbc);detail.setTextColor(0xffbcbcbc);time.setTextColor(0xffbcbcbc);}
             boolean showNumber=entry.callable()&&!entry.title().equals(entry.number());number.setText(showNumber?entry.number():"");number.setVisibility(showNumber?VISIBLE:GONE);
             detail.setText(entry.detail());time.setText(DateFormat.getTimeFormat(activity).format(new java.util.Date(entry.date())));
             setContentDescription(entry.title()+", "+entry.detail()+", "+DateUtils.formatDateTime(activity,entry.date(),DateUtils.FORMAT_SHOW_DATE|DateUtils.FORMAT_SHOW_TIME));

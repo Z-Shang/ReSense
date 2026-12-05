@@ -32,16 +32,20 @@ final class MmsStore {
         Uri uri=c.getContentResolver().insert(Uri.parse("content://mms/"+id+"/part"),values);if(uri==null)throw new IOException("Cannot save MMS part");if(!text)try(OutputStream out=c.getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot write MMS part");out.write(data);}
     }
     static List<Part> parts(Context c,long id){List<Part> result=new ArrayList<>();try(Cursor rows=c.getContentResolver().query(Uri.parse("content://mms/"+id+"/part"),new String[]{"_id","ct","name","cl"},null,null,"seq ASC")){if(rows!=null)while(rows.moveToNext()){String mime=MessageStore.value(rows,1);if(!mime.equals("text/plain")&&!mime.equals("application/smil")&&!mime.equals("text/html"))result.add(new Part(Uri.parse("content://mms/part/"+rows.getLong(0)),mime,rows.isNull(2)?MessageStore.value(rows,3):rows.getString(2)));}}return result;}
-    static List<MessageStore.Message> messages(Context c,long thread){List<MessageStore.Message> result=new ArrayList<>();try(Cursor cursor=c.getContentResolver().query(Telephony.Mms.CONTENT_URI,new String[]{"_id","thread_id","date","msg_box","read","resp_st","m_type","sub"},thread>0?"thread_id = ? AND msg_box != 3 AND m_type IN (128,130,132)":"msg_box != 3 AND m_type IN (128,130,132)",thread>0?new String[]{Long.toString(thread)}:null,"date DESC, _id DESC")){
-        if(cursor!=null)while(cursor.moveToNext()){
+    static List<MessageStore.Message> messages(Context c,long thread){List<MessageStore.Message> result=new ArrayList<>();forEachMessage(c,thread,()->false,result::add);return result;}
+    static void forEachMessage(Context c,long thread,java.util.function.BooleanSupplier cancelled,java.util.function.Consumer<MessageStore.Message> consume){
+        if(cancelled.getAsBoolean())return;
+        try(Cursor cursor=c.getContentResolver().query(Telephony.Mms.CONTENT_URI,new String[]{"_id","thread_id","date","msg_box","read","resp_st","m_type","sub"},thread>0?"thread_id = ? AND msg_box != 3 AND m_type IN (128,130,132)":"msg_box != 3 AND m_type IN (128,130,132)",thread>0?new String[]{Long.toString(thread)}:null,"date DESC, _id DESC")){
+        if(cursor==null)throw new IllegalStateException("MMS provider returned no cursor");
+        while(!cancelled.getAsBoolean()&&cursor.moveToNext()){
             long id=cursor.getLong(0);int box=cursor.getInt(3),type=box==1?1:box==2?2:cursor.getInt(5)>=129?5:4;String number="",body="";
             try(Cursor addresses=c.getContentResolver().query(Uri.parse("content://mms/"+id+"/addr"),new String[]{"address","type"},"type = ?",new String[]{box==1?"137":"151"},null)){if(addresses!=null&&addresses.moveToFirst())number=MessageStore.value(addresses,0);}
             try(Cursor parts=c.getContentResolver().query(Uri.parse("content://mms/"+id+"/part"),new String[]{"ct","text"},null,null,"seq ASC")){if(parts!=null)while(parts.moveToNext()){String mime=MessageStore.value(parts,0);if(mime.equals("text/plain"))body+=(body.isEmpty()?"":"\n")+MessageStore.value(parts,1);}}
             if(body.isBlank())body=cursor.getInt(6)==130?"MMS · Tap to download":"MMS attachment";
             int error=0;if(type==4||type==5)try(MmsTransfers db=new MmsTransfers(c)){var job=db.forRow("content://mms/"+id);if(job!=null&&job.state()==3){error=10001;type=5;}}
-            result.add(new MessageStore.Message(id,cursor.getLong(1),number,body,cursor.getLong(2)*1000,type,cursor.getInt(4)!=0,-1,error,true,cursor.getInt(6)==130));
+            consume.accept(new MessageStore.Message(id,cursor.getLong(1),number,body,cursor.getLong(2)*1000,type,cursor.getInt(4)!=0,-1,error,true,cursor.getInt(6)==130));
         }
-    }return result;}
+    }}
     static Uri received(Context c,String token){try(Cursor cursor=c.getContentResolver().query(Telephony.Mms.CONTENT_URI,new String[]{"_id"},"tr_id=? AND m_type=132",new String[]{token},null)){return cursor!=null&&cursor.moveToFirst()?ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI,cursor.getLong(0)):null;}}
     static boolean matches(Context c,MmsTransfers.Job job){if(!MessageStore.isDefault(c))return false;try(Cursor cursor=c.getContentResolver().query(Uri.parse(job.row()),new String[]{"tr_id"},null,null,null)){return cursor!=null&&cursor.moveToFirst()&&job.token().equals(cursor.getString(0));}}
     static void state(Context c,MmsTransfers.Job job,boolean success){if(!matches(c,job))return;ContentValues values=new ContentValues();values.put("msg_box",success?2:4);values.put("resp_st",success?128:129);c.getContentResolver().update(Uri.parse(job.row()),values,null,null);}

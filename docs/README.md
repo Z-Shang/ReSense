@@ -22,6 +22,8 @@ rather than treating every finding or original milestone as an implemented featu
 - [Default Phone role and call integration](DEFAULT-PHONE.md)
 - [People/Contacts app](CONTACTS-APP.md)
 - [Messages: SMS and carrier MMS](MESSAGES-APP.md)
+- [Messages widgets](MESSAGES-WIDGETS.md)
+- [Stock Messages widget layout recovery](MESSAGES-WIDGET-LAYOUT.md)
 - [Sense ring lock screen](LOCKSCREEN.md)
 - [Shared controls, services and framework packaging](SENSE-FRAMEWORK.md)
 - [Reconstructed Fusion/Mode10 runtime](FUSION-RUNTIME.md)
@@ -29,6 +31,7 @@ rather than treating every finding or original milestone as an implemented featu
 ## Launcher behavior and layout
 
 - [App drawer](APP-DRAWER.md)
+- [Personal and Work profiles](WORK-PROFILES.md)
 - [Drawer gestures and transitions](DRAWER-GESTURES.md)
 - [Launcher settings](LAUNCHER-SETTINGS.md)
 - [Google Discover integration](GOOGLE-DISCOVER.md)
