@@ -64,8 +64,8 @@ which intentionally points at the local ignored toolchain. Asset verification
 uses only the Python standard library. The Android user directory and Gradle home are
 set explicitly under the runner's temporary directory, as required by the
 shared APK packager. CI verifies the shared APKs' resource/code ownership and
-runs asset-integrity and artifact-collector tests. No emulator tests or release publishing run in
-this workflow.
+runs asset-integrity and artifact-collector tests. No emulator tests run in this workflow. Successful main builds also update
+the rolling prerelease described below.
 
 The collector requires an empty output directory. To stage local outputs more
 than once, choose a fresh directory with `--output`.
@@ -142,3 +142,28 @@ Updates retain app data and still require the same signing certificate.
 
 Android's distinction between the visible version name and numeric update code
 is documented in [app versioning](https://developer.android.com/studio/publish/versioning).
+
+## Latest successful main release
+
+After the build, checks, and artifact uploads succeed on `main`, a separate job
+updates the [Latest main build prerelease](https://github.com/Z-Shang/ReSense/releases/tag/main-latest).
+Feature builds do not publish releases. Manual workflow runs on main also qualify.
+The build job keeps read-only repository access; only the release job receives
+`contents: write` through the built-in `GITHUB_TOKEN`. No extra release token is needed.
+
+The rolling `main-latest` tag points to the built commit. Release downloads include
+`sense-suite-debug.apk`, four ZIPs matching the binary artifact sets above, and a
+combined `SHA256SUMS`. Release notes link the exact commit and workflow run.
+Unlike Actions artifacts, release downloads are not subject to the 14-day artifact
+retention period. These remain debug builds; consistent signing still requires
+`ANDROID_DEBUG_KEYSTORE_BASE64` as explained above.
+
+Publishing is serialized independently of builds, so a new push can cancel a stale
+build without interrupting an ongoing release update. Older reruns cannot replace
+a release from a newer or diverged commit. Failed builds leave the release alone.
+Downloads are verified before publishing. Uploads replace matching asset names;
+a publishing failure may require rerunning the release job to finish updating the
+asset set. This does not create a separate release for every commit.
+
+The publisher uses the official [GitHub CLI release commands](https://cli.github.com/manual/gh_release_create)
+and [Git reference API](https://docs.github.com/en/rest/git/refs#update-a-reference).

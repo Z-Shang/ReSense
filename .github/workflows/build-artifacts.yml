@@ -10,16 +10,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: android-artifacts-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
 
 jobs:
   build:
+    concurrency:
+      group: android-artifacts-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -73,6 +72,7 @@ jobs:
       - name: Verify and collect artifacts
         run: |
           python3 -m unittest discover -s tools -p test_ci_artifacts.py -v
+          python3 -m unittest discover -s tools -p test_main_release.py -v
           python3 -m unittest discover -s tools -p test_htc_assets.py -v
           python3 -m unittest discover -s tools -p test_resolve_version.py -v
           python3 tools/test_suite_payload.py
@@ -136,3 +136,61 @@ jobs:
 
           Each download includes SHA256SUMS and installation notes. These are debug builds.
           SUMMARY
+
+  release:
+    name: Update latest main release
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: latest-main-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: main-latest
+    steps:
+      - name: Check out built commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sense-*-${{ github.sha }}
+          path: build/release-input
+
+      - name: Package release downloads
+        run: python3 tools/prepare_main_release.py
+
+      - name: Update rolling prerelease
+        run: |
+          # Read the remote tag instead of the checkout's possibly stale tag.
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq '.[] | select(.ref == "refs/tags/main-latest") | .object.sha')
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+            if ! git merge-base --is-ancestor "$existing" "$GITHUB_SHA"; then
+              echo "Keeping the newer or diverged published build $existing" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          if [[ -z "$existing" ]]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
+          fi
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --prerelease --latest=false \
+              --title "Latest main build" --notes-file build/release/NOTES.md
+          fi
+          gh release upload "$RELEASE_TAG" build/release/*.apk build/release/*.zip \
+            build/release/SHA256SUMS --clobber
+          gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
+            -f sha="$GITHUB_SHA" -F force=true
+          gh release edit "$RELEASE_TAG" --prerelease --latest=false \
+            --title "Latest main build" --notes-file build/release/NOTES.md
+          echo "Updated [$RELEASE_TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG) from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
