@@ -1,5 +1,9 @@
 # Sense Launcher
 
+[![Build Android artifacts](https://github.com/Z-Shang/ReSense/actions/workflows/build-artifacts.yml/badge.svg?branch=main)](https://github.com/Z-Shang/ReSense/actions/workflows/build-artifacts.yml)
+
+[Download the latest main build](https://github.com/Z-Shang/ReSense/releases/tag/main-latest) · Android 15+ · Debug prerelease
+
 An independent project that reverse engineers HTC software and uses original HTC assets with modern Android code to recreate an experience similar to HTC Sense 3.x on Android 15 and later.
 
 **This is not an official HTC project. It is not affiliated with, endorsed by, or supported by HTC.**
